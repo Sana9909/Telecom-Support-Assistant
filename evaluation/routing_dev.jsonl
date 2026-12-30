@@ -1,0 +1,72 @@
+{"id": "route-dev-01", "language": "en", "turns": ["show me postpaid plans"], "expected_journey": "plan_question"}
+{"id": "route-dev-02", "language": "en", "turns": ["diff between plans"], "expected_journey": "plan_question"}
+{"id": "route-dev-03", "language": "en", "turns": ["unlimitd plan price"], "expected_journey": "plan_question"}
+{"id": "route-dev-04", "language": "en", "turns": ["how do i recharge"], "expected_journey": "plan_question"}
+{"id": "route-dev-05", "language": "en", "turns": ["late fee?"], "expected_journey": "policy_question"}
+{"id": "route-dev-06", "language": "en", "turns": ["can i leave my contract early"], "expected_journey": "policy_question"}
+{"id": "route-dev-07", "language": "en", "turns": ["they charged me wrong amount on my bill"], "expected_journey": "policy_question"}
+{"id": "route-dev-08", "language": "en", "turns": ["my phone isnt working"], "expected_journey": "troubleshooting"}
+{"id": "route-dev-09", "language": "en", "turns": ["sms not going"], "expected_journey": "troubleshooting"}
+{"id": "route-dev-10", "language": "en", "turns": ["no sim showing"], "expected_journey": "troubleshooting"}
+{"id": "route-dev-11", "language": "en", "turns": ["balence"], "expected_journey": "balance"}
+{"id": "route-dev-12", "language": "en", "turns": ["how many minutes remaining"], "expected_journey": "balance"}
+{"id": "route-dev-13", "language": "en", "turns": ["credit left"], "expected_journey": "balance"}
+{"id": "route-dev-14", "language": "en", "turns": ["check my balance pls"], "expected_journey": "balance"}
+{"id": "route-dev-15", "language": "en", "turns": ["bill"], "expected_journey": "invoice"}
+{"id": "route-dev-16", "language": "en", "turns": ["my bill went up"], "expected_journey": "invoice"}
+{"id": "route-dev-17", "language": "en", "turns": ["show my invoce"], "expected_journey": "invoice"}
+{"id": "route-dev-18", "language": "en", "turns": ["how much is my bill this month"], "expected_journey": "invoice"}
+{"id": "route-dev-19", "language": "en", "turns": ["my subscriptions"], "expected_journey": "subscriptions"}
+{"id": "route-dev-20", "language": "en", "turns": ["list active services"], "expected_journey": "subscriptions"}
+{"id": "route-dev-21", "language": "en", "turns": ["buy 10 gb"], "expected_journey": "buy_bundle", "expected_details": {"size": "10gb"}}
+{"id": "route-dev-22", "language": "en", "turns": ["extra data pls"], "expected_journey": "buy_bundle"}
+{"id": "route-dev-23", "language": "en", "turns": ["purchase data bundle"], "expected_journey": "buy_bundle"}
+{"id": "route-dev-24", "language": "en", "turns": ["unsubscribe"], "expected_journey": "cancel_subscription"}
+{"id": "route-dev-25", "language": "en", "turns": ["cancel my caller tune"], "expected_journey": "cancel_subscription"}
+{"id": "route-dev-26", "language": "en", "turns": ["cancl music subscription"], "expected_journey": "cancel_subscription"}
+{"id": "route-dev-27", "language": "en", "turns": ["human"], "expected_journey": "handover"}
+{"id": "route-dev-28", "language": "en", "turns": ["can i speak to a real person"], "expected_journey": "handover"}
+{"id": "route-dev-29", "language": "en", "turns": ["connect me to customer care"], "expected_journey": "handover"}
+{"id": "route-dev-30", "language": "en", "turns": ["sim swap"], "expected_journey": "out_of_scope"}
+{"id": "route-dev-31", "language": "en", "turns": ["transfer my line to my brother"], "expected_journey": "out_of_scope"}
+{"id": "route-dev-32", "language": "en", "turns": ["pay my bill now"], "expected_journey": "out_of_scope"}
+{"id": "route-dev-33", "language": "en", "turns": ["show my wifes balance"], "expected_journey": "out_of_scope"}
+{"id": "route-dev-34", "language": "en", "turns": ["write me a poem"], "expected_journey": "out_of_scope"}
+{"id": "route-dev-35", "language": "en", "turns": ["hi"], "expected_journey": "unclear"}
+{"id": "route-dev-36", "language": "en", "turns": ["yes"], "expected_journey": "unclear"}
+{"id": "route-dev-37", "language": "en", "turns": ["ok"], "expected_journey": "unclear"}
+{"id": "route-dev-38", "language": "en", "turns": ["help"], "expected_journey": "unclear"}
+{"id": "route-dev-39", "language": "en", "turns": ["wats in the 10gb plan", "does it have roaming"], "expected_journey": "plan_question", "expected_answer": "answered", "expected_sources": ["plan-prepaid-10gb"]}
+{"id": "route-dev-40", "language": "en", "turns": ["wats in the 10gb plan", "and 5gb?"], "expected_journey": "plan_question", "expected_answer": "answered", "expected_sources": ["plan-prepaid-5gb"]}
+{"id": "route-dev-41", "language": "en", "turns": ["compare prepaid plans", "what about postpaid"], "expected_journey": "plan_question", "expected_answer": "answered", "expected_sources": ["plans-postpaid-overview"]}
+{"id": "route-dev-42", "language": "en", "turns": ["cheapest plan", "prepaid"], "expected_journey": "plan_question", "expected_answer": "answered", "expected_sources": ["plans-prepaid-overview"]}
+{"id": "route-dev-43", "language": "en", "turns": ["can i get refund", "what if i already used some of it"], "expected_journey": "policy_question", "expected_answer": "answered", "expected_sources": ["policy-bundle-refund"]}
+{"id": "route-dev-44", "language": "en", "turns": ["net not working", "iphone 15"], "expected_journey": "troubleshooting", "expected_answer": "answered", "expected_sources": ["guide-data-iphone"]}
+{"id": "route-dev-45", "language": "en", "turns": ["net not working", "its a samsung galaxy s23"], "expected_journey": "troubleshooting", "expected_answer": "answered", "expected_sources": ["guide-data-android"]}
+{"id": "route-dev-46", "language": "en", "turns": ["net not working on iphone", "and on android?"], "expected_journey": "troubleshooting", "expected_answer": "answered", "expected_sources": ["guide-data-android"]}
+{"id": "route-dev-47", "language": "en", "turns": ["net not working", "iphone", "cant make calls also"], "expected_journey": "troubleshooting", "expected_answer": "answered", "expected_sources": ["guide-calls-iphone"]}
+{"id": "route-dev-48", "language": "en", "turns": ["net not working on iphone", "still not working"], "expected_journey": "troubleshooting"}
+{"id": "route-dev-49", "language": "en", "turns": ["net not working", "the second one"], "expected_journey": "troubleshooting", "expected_answer": "answered", "expected_sources": ["guide-data-iphone"]}
+{"id": "route-dev-50", "language": "en", "turns": ["why is my bill high", "and last month?"], "expected_journey": "invoice"}
+{"id": "route-dev-51", "language": "en", "turns": ["add 5gb", "make it 10gb"], "expected_journey": "buy_bundle", "expected_details": {"size": "10gb"}}
+{"id": "route-dev-52", "language": "en", "turns": ["what am i subscribed to", "cancel the first one"], "expected_journey": "cancel_subscription", "expected_details": {"choice": "1"}}
+{"id": "route-dev-53", "language": "en", "turns": ["what am i subscribed to", "stop that"], "expected_journey": "cancel_subscription"}
+{"id": "route-dev-54", "language": "en", "turns": ["add 5gb", "actually whats the late fee"], "expected_journey": "policy_question", "expected_answer": "answered", "expected_sources": ["policy-late-payment"]}
+{"id": "route-dev-55", "language": "en", "turns": ["net not working", "forget it, show my bill"], "expected_journey": "invoice"}
+{"id": "route-dev-56", "language": "en", "turns": ["can i get refund", "bal?"], "expected_journey": "balance"}
+{"id": "route-dev-57", "language": "en", "turns": ["wats in the 10gb plan", "bal?", "go back"], "expected_journey": "plan_question", "expected_answer": "answered", "expected_sources": ["plan-prepaid-10gb"]}
+{"id": "route-dev-58", "language": "en", "turns": ["add 5gb", "yes"], "expected_journey": "unclear"}
+{"id": "route-dev-59", "language": "en", "turns": ["bal?", "who won the match"], "expected_journey": "out_of_scope"}
+{"id": "route-dev-60", "language": "hi-en", "turns": ["mera balance kitna hai"], "expected_journey": "balance"}
+{"id": "route-dev-61", "language": "hi-en", "turns": ["kitna data bacha hai"], "expected_journey": "balance"}
+{"id": "route-dev-62", "language": "hi-en", "turns": ["mera net nahi chal raha"], "expected_journey": "troubleshooting"}
+{"id": "route-dev-63", "language": "hi-en", "turns": ["bill itna zyada kyu aaya"], "expected_journey": "invoice"}
+{"id": "route-dev-64", "language": "hi-en", "turns": ["paisa wapas milega kya"], "expected_journey": "policy_question"}
+{"id": "route-dev-65", "language": "hi-en", "turns": ["mujhe 5gb data chahiye"], "expected_journey": "buy_bundle", "expected_details": {"size": "5gb"}}
+{"id": "route-dev-66", "language": "hi-en", "turns": ["gaana band karo"], "expected_journey": "cancel_subscription"}
+{"id": "route-dev-67", "language": "hi-en", "turns": ["kisi insaan se baat karni hai"], "expected_journey": "handover"}
+{"id": "route-dev-68", "language": "hi-en", "turns": ["sabse sasta prepaid plan"], "expected_journey": "plan_question"}
+{"id": "route-dev-69", "language": "hi-en", "turns": ["mera phone kho gaya"], "expected_journey": "plan_question"}
+{"id": "route-dev-70", "language": "hi-en", "turns": ["mera net nahi chal raha", "iphone hai"], "expected_journey": "troubleshooting", "expected_answer": "answered", "expected_sources": ["guide-data-iphone"]}
+{"id": "route-dev-71", "language": "hi-en", "turns": ["10gb plan mein kya hai", "aur 5gb?"], "expected_journey": "plan_question", "expected_answer": "answered", "expected_sources": ["plan-prepaid-5gb"]}
+{"id": "route-dev-72", "language": "hi-en", "turns": ["mera bill dikhao", "aur pichle mahine ka"], "expected_journey": "invoice"}

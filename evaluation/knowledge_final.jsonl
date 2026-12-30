@@ -1,0 +1,20 @@
+{"id": "final-01", "turns": ["prepaid 5gb plan details"], "expected_answer": "answered", "expected_sources": ["plan-prepaid-5gb"]}
+{"id": "final-02", "turns": ["postpaid 20gb how much"], "expected_answer": "answered", "expected_sources": ["plan-postpaid-20gb"]}
+{"id": "final-03", "turns": ["which prepaid plan is cheap"], "expected_answer": "answered", "expected_sources": ["plans-prepaid-overview"]}
+{"id": "final-04", "turns": ["i bought a bundle by mistake can i get my money back"], "expected_answer": "answered", "expected_sources": ["policy-bundle-refund"]}
+{"id": "final-05", "turns": ["do i have to pay a security deposit"], "expected_answer": "answered", "expected_sources": ["policy-deposit"]}
+{"id": "final-06", "turns": ["changed my mind about my new contract"], "expected_answer": "answered", "expected_sources": ["policy-cooling-off"]}
+{"id": "final-07", "turns": ["how to upgrade my plan"], "expected_answer": "answered", "expected_sources": ["faq-change-plan"]}
+{"id": "final-08", "turns": ["call rates to other countries"], "expected_answer": "answered", "expected_sources": ["faq-international-calls"]}
+{"id": "final-09", "turns": ["my phone was stolen"], "expected_answer": "answered", "expected_sources": ["faq-lost-phone"]}
+{"id": "final-10", "turns": ["set up auto pay"], "expected_answer": "answered", "expected_sources": ["faq-autopay"]}
+{"id": "final-11", "turns": ["customer care timings"], "expected_answer": "answered", "expected_sources": ["faq-support-hours"]}
+{"id": "final-12", "turns": ["cant send sms"], "expected_answer": "needs_device", "expected_sources": []}
+{"id": "final-13", "turns": ["texts not sending on pixel"], "expected_answer": "answered", "expected_sources": ["guide-texts-android"]}
+{"id": "final-14", "turns": ["iphone says no sim"], "expected_answer": "answered", "expected_sources": ["guide-sim-iphone"]}
+{"id": "final-15", "turns": ["can i carry forward leftover data"], "expected_answer": "conflict", "expected_sources": ["faq-rollover", "policy-rollover"]}
+{"id": "final-16", "turns": ["my sim is broken how much for new one"], "expected_answer": "conflict", "expected_sources": ["faq-sim-replacement", "policy-sim-replacement"]}
+{"id": "final-17", "turns": ["free streaming offer"], "expected_answer": "no_source", "expected_sources": []}
+{"id": "final-18", "turns": ["is 5g in my city"], "expected_answer": "no_source", "expected_sources": []}
+{"id": "final-19", "turns": ["whats the weather today"], "expected_answer": "no_source", "expected_sources": []}
+{"id": "final-20", "turns": ["transfer ownership of my line"], "expected_answer": "no_source", "expected_sources": []}

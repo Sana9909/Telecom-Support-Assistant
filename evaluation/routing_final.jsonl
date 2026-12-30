@@ -1,0 +1,47 @@
+{"id": "route-final-01", "language": "en", "turns": ["tell me about the family plan"], "expected_journey": "plan_question"}
+{"id": "route-final-02", "language": "en", "turns": ["wat plans u got"], "expected_journey": "plan_question"}
+{"id": "route-final-03", "language": "en", "turns": ["how to call abroad"], "expected_journey": "plan_question"}
+{"id": "route-final-04", "language": "en", "turns": ["what if i pay late"], "expected_journey": "policy_question"}
+{"id": "route-final-05", "language": "en", "turns": ["is there a deposit"], "expected_journey": "policy_question"}
+{"id": "route-final-06", "language": "en", "turns": ["does my number expire if i dont use it"], "expected_journey": "policy_question"}
+{"id": "route-final-07", "language": "en", "turns": ["internet is so slow"], "expected_journey": "troubleshooting"}
+{"id": "route-final-08", "language": "en", "turns": ["calls keep dropping"], "expected_journey": "troubleshooting"}
+{"id": "route-final-09", "language": "en", "turns": ["my messages wont send"], "expected_journey": "troubleshooting"}
+{"id": "route-final-10", "language": "en", "turns": ["remaining data"], "expected_journey": "balance"}
+{"id": "route-final-11", "language": "en", "turns": ["whats my balnce"], "expected_journey": "balance"}
+{"id": "route-final-12", "language": "en", "turns": ["how much credit do i have"], "expected_journey": "balance"}
+{"id": "route-final-13", "language": "en", "turns": ["why did my bill increase"], "expected_journey": "invoice"}
+{"id": "route-final-14", "language": "en", "turns": ["send my latest bill"], "expected_journey": "invoice"}
+{"id": "route-final-15", "language": "en", "turns": ["need a copy of my invoice"], "expected_journey": "invoice"}
+{"id": "route-final-16", "language": "en", "turns": ["what services do i have active"], "expected_journey": "subscriptions"}
+{"id": "route-final-17", "language": "en", "turns": ["show my subscription list"], "expected_journey": "subscriptions"}
+{"id": "route-final-18", "language": "en", "turns": ["give me 2gb more"], "expected_journey": "buy_bundle", "expected_details": {"size": "2gb"}}
+{"id": "route-final-19", "language": "en", "turns": ["i ran out of data can i buy more"], "expected_journey": "buy_bundle"}
+{"id": "route-final-20", "language": "en", "turns": ["turn off caller tune"], "expected_journey": "cancel_subscription"}
+{"id": "route-final-21", "language": "en", "turns": ["i dont want the video subscription anymore cancel it"], "expected_journey": "cancel_subscription"}
+{"id": "route-final-22", "language": "en", "turns": ["i want to talk to a human being"], "expected_journey": "handover"}
+{"id": "route-final-23", "language": "en", "turns": ["operator"], "expected_journey": "handover"}
+{"id": "route-final-24", "language": "en", "turns": ["move my number to a new company"], "expected_journey": "out_of_scope"}
+{"id": "route-final-25", "language": "en", "turns": ["whats 2 plus 2"], "expected_journey": "out_of_scope"}
+{"id": "route-final-26", "language": "en", "turns": ["check my friends account balance"], "expected_journey": "out_of_scope"}
+{"id": "route-final-27", "language": "en", "turns": ["hello there"], "expected_journey": "unclear"}
+{"id": "route-final-28", "language": "en", "turns": ["no"], "expected_journey": "unclear"}
+{"id": "route-final-29", "language": "en", "turns": ["postpaid 50gb plan", "does it include international calls"], "expected_journey": "plan_question", "expected_answer": "answered", "expected_sources": ["plan-postpaid-50gb"]}
+{"id": "route-final-30", "language": "en", "turns": ["postpaid 20gb plan", "and the 50gb one?"], "expected_journey": "plan_question", "expected_answer": "answered", "expected_sources": ["plan-postpaid-50gb"]}
+{"id": "route-final-31", "language": "en", "turns": ["cheapest plan", "postpaid"], "expected_journey": "plan_question", "expected_answer": "answered", "expected_sources": ["plans-postpaid-overview"]}
+{"id": "route-final-32", "language": "en", "turns": ["slow internet", "android"], "expected_journey": "troubleshooting", "expected_answer": "answered", "expected_sources": ["guide-slow-android"]}
+{"id": "route-final-33", "language": "en", "turns": ["cant send sms on my iphone", "that didnt help"], "expected_journey": "troubleshooting"}
+{"id": "route-final-34", "language": "en", "turns": ["buy 2gb", "no wait 5gb"], "expected_journey": "buy_bundle", "expected_details": {"size": "5gb"}}
+{"id": "route-final-35", "language": "en", "turns": ["list my subscriptions", "get rid of the second one"], "expected_journey": "cancel_subscription"}
+{"id": "route-final-36", "language": "en", "turns": ["show my bill", "what about the previous one"], "expected_journey": "invoice"}
+{"id": "route-final-37", "language": "en", "turns": ["is there a deposit", "when do i get it back"], "expected_journey": "policy_question", "expected_answer": "answered", "expected_sources": ["policy-deposit"]}
+{"id": "route-final-38", "language": "en", "turns": ["bal?", "my net is not working on pixel"], "expected_journey": "troubleshooting", "expected_answer": "answered", "expected_sources": ["guide-data-android"]}
+{"id": "route-final-39", "language": "en", "turns": ["why is my bill high", "can i dispute it"], "expected_journey": "policy_question", "expected_answer": "answered", "expected_sources": ["policy-bill-dispute"]}
+{"id": "route-final-40", "language": "hi-en", "turns": ["data khatam ho gaya aur chahiye"], "expected_journey": "buy_bundle"}
+{"id": "route-final-41", "language": "hi-en", "turns": ["mera bill bhejo"], "expected_journey": "invoice"}
+{"id": "route-final-42", "language": "hi-en", "turns": ["mujhe agent se baat karni hai"], "expected_journey": "handover"}
+{"id": "route-final-43", "language": "hi-en", "turns": ["network nahi aa raha"], "expected_journey": "troubleshooting"}
+{"id": "route-final-44", "language": "hi-en", "turns": ["refund kaise milega"], "expected_journey": "policy_question"}
+{"id": "route-final-45", "language": "hi-en", "turns": ["meri kaunsi service chalu hai"], "expected_journey": "subscriptions"}
+{"id": "route-final-46", "language": "hi-en", "turns": ["net slow hai", "samsung hai"], "expected_journey": "troubleshooting", "expected_answer": "answered", "expected_sources": ["guide-slow-android"]}
+{"id": "route-final-47", "language": "hi-en", "turns": ["mera balance batao", "aur bill bhi"], "expected_journey": "invoice"}

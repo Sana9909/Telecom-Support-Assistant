@@ -1,0 +1,59 @@
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Response
+from pydantic import BaseModel, StringConstraints
+
+from app.channels.session import SessionCookie
+from app.engine.conversation import (
+    ConversationEngine, ConversationNotFound, MessageIdReused, SignInRequired,
+)
+from app.storage.base import Store, Turn
+
+
+class MessageIn(BaseModel):
+    message_id: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class ConversationOut(BaseModel):
+    conversation_id: str
+
+
+class HistoryOut(BaseModel):
+    turns: list[Turn]
+
+
+def build_router(engine: ConversationEngine, store: Store) -> APIRouter:
+    router = APIRouter(prefix="/v1/conversations")
+
+    @router.post("", status_code=201)
+    def start_conversation() -> ConversationOut:
+        return ConversationOut(conversation_id=store.create_conversation())
+
+    @router.get("/{conversation_id}")
+    def get_history(conversation_id: str, session: SessionCookie = None) -> HistoryOut:
+        try:
+            return HistoryOut(turns=engine.history(conversation_id, store.get_session(session)))
+        except ConversationNotFound:
+            raise HTTPException(404, "Conversation not found")
+        except SignInRequired:
+            raise HTTPException(401, "Sign in to open this conversation")
+
+    @router.post("/{conversation_id}/messages")
+    def send_message(
+        conversation_id: str, message: MessageIn, response: Response,
+        session: SessionCookie = None,
+    ) -> Turn:
+        try:
+            customer = store.get_session(session)
+            turn = engine.handle(conversation_id, message.message_id, message.text, customer)
+        except ConversationNotFound:
+            raise HTTPException(404, "Conversation not found")
+        except SignInRequired:
+            raise HTTPException(401, "Sign in to continue this conversation")
+        except MessageIdReused:
+            raise HTTPException(409, "This message ID was already used for different text")
+        response.headers["X-Trace-Id"] = turn.trace_id
+        return turn
+
+    return router

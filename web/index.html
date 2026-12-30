@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telecom support</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d5d9de, #3b424a); --mine: light-dark(#dcebfa, #1d3a56); --soft: light-dark(#59636e, #a3adb8); }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 44rem; height: 100dvh; display: flex; flex-direction: column; font: 1rem/1.5 system-ui, sans-serif; }
+  header { display: flex; justify-content: space-between; align-items: center; padding: .75rem 1rem; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 1.1rem; margin: 0; }
+  #log { flex: 1; overflow-y: auto; padding: 1rem; display: flex; flex-direction: column; gap: .5rem; }
+  .msg { max-width: 85%; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .mine { align-self: flex-end; background: var(--mine); }
+  .theirs { align-self: flex-start; }
+  .trace { align-self: flex-start; font-size: .75rem; color: var(--soft); overflow-wrap: anywhere; margin-bottom: .5rem; }
+  .sources { align-self: flex-start; font-size: .875rem; overflow-wrap: anywhere; }
+  .choices { display: flex; flex-wrap: wrap; gap: .5rem; }
+  #status { min-height: 1.5rem; padding: 0 1rem; color: var(--soft); }
+  .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: flex-end; }
+  #form { display: flex; gap: .5rem; padding: .75rem 1rem 1rem; }
+  #form input { flex: 1; min-width: 0; }
+  dialog { width: min(22rem, 90vw); border: 1px solid var(--line); border-radius: .75rem; }
+  dialog h2 { font-size: 1.1rem; margin: 0 0 1rem; }
+  dialog label { display: block; margin-top: .5rem; }
+  dialog input { width: 100%; }
+  dialog p { font-size: .875rem; color: var(--soft); }
+  #signin-error { color: light-dark(#b3261e, #ff9a90); min-height: 1.5em; }
+  input, button { font: inherit; padding: .55rem .8rem; border: 1px solid var(--line); border-radius: .5rem; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; opacity: .6; }
+  .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+</style>
+</head>
+<body>
+<header><h1>Telecom support</h1><div class="actions"><span id="who"></span>
+  <button id="account" type="button">Sign in</button>
+  <button id="new" type="button">New chat</button></div></header>
+<main id="log" role="log" aria-label="Conversation"></main>
+<div id="status" role="status"></div>
+<form id="form">
+  <label class="label" for="text">Message</label>
+  <input id="text" maxlength="2000" autocomplete="off" placeholder="Type a message" required>
+  <button id="send">Send</button>
+</form>
+<dialog id="signin" aria-labelledby="signin-title">
+  <form id="signin-form">
+    <h2 id="signin-title">Sign in</h2>
+    <label for="phone">Phone number</label>
+    <input id="phone" inputmode="tel" autocomplete="off" maxlength="50" required>
+    <label for="pin">PIN</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="50" required>
+    <p>Test accounts only. They are listed in mock_telecom/accounts.json.</p>
+    <p id="signin-error" role="alert"></p>
+    <div class="actions"><button>Sign in</button><button id="signin-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+<script>
+const $ = id => document.getElementById(id);
+const KEY = "conversation_id";
+let signedIn = false;
+let waiting = null; // a question to repeat once the customer signs in
+let pending = null; // kept after a failed delivery, so a resend reuses its message ID
+
+async function api(path, options) {
+  const response = await fetch("/v1" + path, options);
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => ({}))).detail;
+    throw Object.assign(new Error("Request failed"), { status: response.status, detail });
+  }
+  return response.status === 204 ? null : response.json();
+}
+const post = body => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+function add(kind, text) {
+  const el = document.createElement("div");
+  el.className = kind;
+  el.textContent = text;
+  $("log").append(el);
+  $("log").scrollTop = $("log").scrollHeight;
+  return el;
+}
+function addReply(turn) {
+  add("msg theirs", turn.reply);
+  if (turn.sources.length) {
+    const el = add("sources", turn.sources.length > 1 ? "Sources: " : "Source: ");
+    turn.sources.forEach((source, i) => {
+      const link = document.createElement("a");
+      link.href = source.link;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = `${source.title} (version ${source.version})`;
+      el.append(i ? ", " : "", link);
+    });
+  }
+  document.querySelector(".choices")?.remove(); // only the latest choices apply
+  waiting = turn.answer === "needs_sign_in" ? turn.text : null;
+  if (waiting && !signedIn) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Sign in";
+    button.onclick = openSignIn;
+    add("choices", "").append(button);
+  }
+  if (turn.buttons.length) {
+    const el = add("choices", "");
+    for (const label of turn.buttons) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.onclick = () => { $("text").value = label; $("form").requestSubmit(); };
+      el.append(button);
+    }
+  }
+  add("trace", "Trace " + turn.trace_id);
+}
+function busy(on, status = "") {
+  $("send").disabled = $("new").disabled = on;
+  $("status").textContent = status;
+}
+async function conversationId() {
+  let id = localStorage.getItem(KEY);
+  if (!id) {
+    id = (await api("/conversations", { method: "POST" })).conversation_id;
+    localStorage.setItem(KEY, id);
+  }
+  return id;
+}
+$("form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const text = $("text").value.trim();
+  if (!text || $("send").disabled) return;
+  if (pending?.text !== text) pending = { message_id: crypto.randomUUID(), text };
+  busy(true, "Sending…");
+  try {
+    const turn = await api(`/conversations/${await conversationId()}/messages`, post(pending));
+    pending = null;
+    $("text").value = "";
+    add("msg mine", turn.text);
+    addReply(turn);
+    busy(false);
+  } catch (error) {
+    if (error.status === 401) {
+      showAccount({ signed_in: false });
+      busy(false, "Your sign-in has ended. Sign in, then select Send again.");
+      openSignIn();
+      return;
+    }
+    busy(false, error.status === 404
+      ? "This chat no longer exists. Select New chat to start again."
+      : "Your message wasn't sent. Select Send to try again.");
+  }
+  $("text").focus();
+});
+function newChat() {
+  localStorage.removeItem(KEY);
+  pending = waiting = null;
+  $("log").replaceChildren();
+  $("status").textContent = "";
+  $("text").focus();
+}
+$("new").addEventListener("click", newChat);
+
+function showAccount(account) {
+  signedIn = account.signed_in;
+  $("who").textContent = signedIn ? account.name : "";
+  $("account").textContent = signedIn ? "Sign out" : "Sign in";
+}
+function openSignIn() {
+  $("signin-form").reset();
+  $("signin-error").textContent = "";
+  $("signin").showModal();
+}
+$("signin-cancel").addEventListener("click", () => $("signin").close());
+$("account").addEventListener("click", async () => {
+  if (!signedIn) return openSignIn();
+  try {
+    await api("/session", { method: "DELETE" });
+    showAccount({ signed_in: false });
+    newChat(); // account details must not stay on screen
+  } catch {
+    $("status").textContent = "Couldn't sign you out. Try again.";
+  }
+});
+$("signin-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  $("signin-error").textContent = "";
+  try {
+    showAccount(await api("/session", post({ phone: $("phone").value, pin: $("pin").value })));
+  } catch (error) {
+    $("signin-error").textContent = typeof error.detail === "string"
+      ? error.detail : "Couldn't sign you in. Try again.";
+    return;
+  }
+  $("signin").close();
+  $("signin-form").reset();
+  await loadChat();
+  if (waiting && !$("text").value) {
+    $("text").value = waiting;
+    $("form").requestSubmit();
+  }
+});
+
+async function loadChat() {
+  $("log").replaceChildren();
+  const id = localStorage.getItem(KEY);
+  if (!id) return;
+  busy(true, "Loading your chat…");
+  try {
+    for (const turn of (await api("/conversations/" + id)).turns) {
+      add("msg mine", turn.text);
+      addReply(turn);
+    }
+    busy(false);
+  } catch (error) {
+    // Signed out, or a different customer: start afresh.
+    const gone = error.status === 401 || error.status === 404;
+    if (gone) newChat();
+    busy(false, gone ? "" : "Couldn't load your earlier messages. Reload to try again.");
+  }
+}
+(async () => {
+  try {
+    showAccount(await api("/session"));
+  } catch { /* stay signed out; sending a message will show any problem */ }
+  await loadChat();
+})();
+</script>
+</body>
+</html>
