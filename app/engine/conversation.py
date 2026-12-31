@@ -9,10 +9,12 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel
 
+from app.services.handover import BACK, HandoverService
 from app.storage.base import Confirmation, Customer, Source, Store, Topic, Turn
 
 log = logging.getLogger("app.engine")
 
+RETURNED = "OK, you're back with me. What would you like help with?"
 FAILURE_REPLY = "Sorry, something went wrong and I couldn't answer. Please try again."
 
 
@@ -26,7 +28,7 @@ class Reply(BaseModel):
     sources: list[Source] = []
     confirmation: Confirmation | None = None
     topic: Topic | None = None  # what to remember next; None keeps it unchanged
-
+    outcome: str = "replied"
 
 
 class Responder(Protocol):
@@ -52,17 +54,20 @@ class SignInRequired(Exception):
 
 
 class ConversationEngine:
-    def __init__(self, store: Store, responder: Responder):
+    def __init__(
+        self, store: Store, responder: Responder, handovers: HandoverService | None = None
+    ):
         self._store = store
         self._responder = responder
+        self._handovers = handovers
         self._locks: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
         self._locks_guard = threading.Lock()
 
     def history(self, conversation_id: str, customer: Customer | None) -> list[Turn]:
-        self._check_access(conversation_id, customer)
+        self.check_access(conversation_id, customer)
         return self._store.list_turns(conversation_id)
 
-    def _check_access(self, conversation_id: str, customer: Customer | None) -> None:
+    def check_access(self, conversation_id: str, customer: Customer | None) -> None:
         """A conversation linked to an account opens only for that account."""
         if not self._store.conversation_exists(conversation_id):
             raise ConversationNotFound
@@ -77,7 +82,25 @@ class ConversationEngine:
     ) -> Turn:
         return self._take(
             conversation_id, message_id, text, customer,
-            lambda topic: self._responder(text, topic, customer, conversation_id),
+            lambda topic: self._with_agent(conversation_id, message_id, text)
+            or self._responder(text, topic, customer, conversation_id),
+        )
+
+    def _with_agent(self, conversation_id: str, message_id: str, text: str) -> Reply | None:
+        """While a person has the chat, the assistant only passes messages on."""
+        handover = self._handovers and self._handovers.live(conversation_id)
+        if not handover:
+            return None
+        if text.casefold() == BACK.casefold():
+            self._handovers.leave(handover)
+            return Reply(text=RETURNED, route="handover", answer="handover_ended")
+        if not self._handovers.from_customer(handover, message_id, text):
+            return None  # it ended just now, so the assistant answers
+        if handover.status == "active":
+            return Reply(text="", route="handover", answer="with_agent", outcome="with_agent")
+        return Reply(
+            text=f"I've passed that on. You're number {self._handovers.position(handover)} in the queue.",
+            route="handover", answer="handover_waiting", buttons=[BACK], outcome="with_agent",
         )
 
     def select(
@@ -97,7 +120,7 @@ class ConversationEngine:
             return self._locks.setdefault(conversation_id, threading.Lock())
 
     def _take(self, conversation_id, message_id, text, customer, respond) -> Turn:
-        self._check_access(conversation_id, customer)
+        self.check_access(conversation_id, customer)
         # Linked before any account data can be saved in it.
         if customer and self._store.claim(conversation_id, customer.account_id) != customer.account_id:
             raise ConversationNotFound
@@ -121,7 +144,8 @@ class ConversationEngine:
         created_at = datetime.now(timezone.utc).isoformat()
         started = time.perf_counter()
         try:
-            reply, outcome = respond(), "replied"
+            reply = respond()
+            outcome = reply.outcome
         except Exception as error:
             # Only the type is logged: the error text may quote the customer.
             log.error("responder_failed trace_id=%s error=%s", trace_id, type(error).__name__)

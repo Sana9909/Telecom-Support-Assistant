@@ -8,7 +8,8 @@ from app.channels.session import SessionCookie
 from app.engine.conversation import (
     Choice, ConversationEngine, ConversationNotFound, MessageIdReused, SignInRequired,
 )
-from app.storage.base import Store, Turn
+from app.services.handover import HandoverService
+from app.storage.base import DeskMessage, Store, Turn
 
 
 class MessageIn(BaseModel):
@@ -26,11 +27,21 @@ class ConversationOut(BaseModel):
     conversation_id: str
 
 
+class UpdatesOut(BaseModel):
+    """What the support team has said, and whether they still have the chat."""
+
+    messages: list[DeskMessage]
+    status: str | None
+    agent: str | None = None
+
+
 class HistoryOut(BaseModel):
     turns: list[Turn]
 
 
-def build_router(engine: ConversationEngine, store: Store) -> APIRouter:
+def build_router(
+    engine: ConversationEngine, store: Store, handovers: HandoverService
+) -> APIRouter:
     router = APIRouter(prefix="/v1/conversations")
 
     @router.post("", status_code=201)
@@ -45,6 +56,22 @@ def build_router(engine: ConversationEngine, store: Store) -> APIRouter:
             raise HTTPException(404, "Conversation not found")
         except SignInRequired:
             raise HTTPException(401, "Sign in to open this conversation")
+
+    @router.get("/{conversation_id}/updates")
+    def get_updates(
+        conversation_id: str, after: int = 0, session: SessionCookie = None
+    ) -> UpdatesOut:
+        try:
+            engine.check_access(conversation_id, store.get_session(session))
+        except ConversationNotFound:
+            raise HTTPException(404, "Conversation not found")
+        except SignInRequired:
+            raise HTTPException(401, "Sign in to open this conversation")
+        live = handovers.live(conversation_id)  # first, so no last message is missed
+        return UpdatesOut(
+            messages=handovers.updates(conversation_id, after),
+            status=live and live.status, agent=live and live.agent,
+        )
 
     @router.post("/{conversation_id}/messages")
     def send_message(

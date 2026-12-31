@@ -17,6 +17,10 @@
   .theirs { align-self: flex-start; }
   .trace { align-self: flex-start; font-size: .75rem; color: var(--soft); overflow-wrap: anywhere; margin-bottom: .5rem; }
   .sources { align-self: flex-start; font-size: .875rem; overflow-wrap: anywhere; }
+  #person { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .5rem 1rem; border-top: 1px solid var(--line); }
+  #person[hidden] { display: none; }
+  .author { display: block; font-size: .75rem; color: var(--soft); }
+  .note { align-self: center; font-size: .875rem; color: var(--soft); }
   .choices { display: flex; flex-wrap: wrap; gap: .5rem; }
   #status { min-height: 1.5rem; padding: 0 1rem; color: var(--soft); }
   .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: flex-end; }
@@ -39,6 +43,8 @@
   <button id="account" type="button">Sign in</button>
   <button id="new" type="button">New chat</button></div></header>
 <main id="log" role="log" aria-label="Conversation"></main>
+<div id="person" hidden><span id="person-status" role="status"></span>
+  <button id="back" type="button">Back to the assistant</button></div>
 <div id="status" role="status"></div>
 <form id="form">
   <label class="label" for="text">Message</label>
@@ -60,6 +66,8 @@
 <script>
 const $ = id => document.getElementById(id);
 const KEY = "conversation_id";
+let lastSeq = 0; // the last support team message shown
+let polling = null;
 let signedIn = false;
 let waiting = null; // a question to repeat once the customer signs in
 let pending = null; // kept after a failed delivery, so a resend reuses its message ID
@@ -85,6 +93,44 @@ function add(kind, text) {
   $("log").scrollTop = $("log").scrollHeight;
   return el;
 }
+function addTurn(turn) {
+  add("msg mine", turn.text);
+  document.querySelector(".choices")?.remove(); // only the latest choices apply
+  if (turn.reply) addReply(turn); // empty while a person has the chat
+}
+function addFromDesk(message) {
+  lastSeq = message.seq;
+  if (message.author === "system") return add("note", message.text);
+  const name = document.createElement("span");
+  name.className = "author";
+  name.textContent = message.author;
+  add("msg theirs", message.text).prepend(name);
+}
+function showPerson(update) {
+  $("person").hidden = !update?.status;
+  const text = !update?.status ? "" : update.status === "active"
+    ? `You're chatting with ${update.agent}.` : "Waiting for a person to join.";
+  if ($("person-status").textContent !== text) $("person-status").textContent = text;
+}
+// Fetches what the support team wrote, and keeps checking while they have the chat.
+async function checkDesk() {
+  clearTimeout(polling);
+  const id = localStorage.getItem(KEY);
+  if (!id) return showPerson(null);
+  let update = null;
+  try {
+    update = await api(`/conversations/${id}/updates?after=${lastSeq}`);
+  } catch (error) {
+    if (error.status === 401 || error.status === 404) return showPerson(null);
+  }
+  if (id !== localStorage.getItem(KEY)) return;
+  clearTimeout(polling);
+  if (update) {
+    update.messages.filter(m => m.seq > lastSeq).forEach(addFromDesk);
+    showPerson(update);
+  }
+  if (!update || update.status) polling = setTimeout(checkDesk, 3000);
+}
 function addReply(turn) {
   add("msg theirs", turn.reply);
   if (turn.sources.length) {
@@ -98,7 +144,6 @@ function addReply(turn) {
       el.append(i ? ", " : "", link);
     });
   }
-  document.querySelector(".choices")?.remove(); // only the latest choices apply
   if (turn.confirmation) {
     const el = add("choices", "");
     for (const [choice, label] of [["confirm", "Confirm"], ["decline", "Not now"]]) {
@@ -159,8 +204,8 @@ async function deliver(path, body) {
   choices().forEach(b => { b.disabled = true; });
   try {
     const turn = await api(`/conversations/${await conversationId()}/${path}`, post(body));
-    add("msg mine", turn.text);
-    addReply(turn);
+    addTurn(turn);
+    if (turn.route === "handover") checkDesk();
     busy(false);
     return true;
   } catch (error) {
@@ -180,11 +225,15 @@ async function deliver(path, body) {
 function newChat() {
   localStorage.removeItem(KEY);
   pending = waiting = null;
+  lastSeq = 0;
+  clearTimeout(polling);
+  showPerson(null);
   $("log").replaceChildren();
   $("status").textContent = "";
   $("text").focus();
 }
 $("new").addEventListener("click", newChat);
+$("back").addEventListener("click", () => { $("text").value = $("back").textContent; $("form").requestSubmit(); });
 
 function showAccount(account) {
   signedIn = account.signed_in;
@@ -232,10 +281,13 @@ async function loadChat() {
   if (!id) return;
   busy(true, "Loading your chat…");
   try {
-    for (const turn of (await api("/conversations/" + id)).turns) {
-      add("msg mine", turn.text);
-      addReply(turn);
-    }
+    const { turns } = await api("/conversations/" + id);
+    const update = await api(`/conversations/${id}/updates`);
+    [...turns.map(t => [t.created_at, () => addTurn(t)]),
+     ...update.messages.map(m => [m.created_at, () => addFromDesk(m)])]
+      .sort((a, b) => Date.parse(a[0]) - Date.parse(b[0]))
+      .forEach(([, show]) => show());
+    if (update.status) checkDesk();
     busy(false);
   } catch (error) {
     // Signed out, or a different customer: start afresh.

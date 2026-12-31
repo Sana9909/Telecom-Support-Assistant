@@ -40,15 +40,6 @@ READS = {
     "subscriptions": "what am i subscribed to", "buy_bundle": "add 5gb",
     "cancel_subscription": "stop the music thing",
 }
-NOT_BUILT = {"handover": "agent pls"}
-
-
-@pytest.mark.parametrize("journey,text", NOT_BUILT.items())
-def test_unbuilt_journeys_are_recognised_but_never_claimed(chat, journey, text):
-    [reply] = chat(text)
-    assert reply.route == journey
-    assert "can't" in reply.text
-    assert not {"done", "activated", "completed", "successfully"} & set(reply.text.lower().split())
 
 
 @pytest.mark.parametrize("journey,text", READS.items())

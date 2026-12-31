@@ -131,6 +131,23 @@ class TelecomClient:
             raise SignInLocked
         return self._parse(response, Customer)
 
+    def send_code(self, phone: str) -> None:
+        """Text a one-time code to this number, if it has an account."""
+        response = self._call("POST", "/codes", json={"phone": phone})
+        if response.status_code == 429:
+            raise SignInLocked
+        if response.status_code != 202:
+            log.error("telecom_failed status=%d", response.status_code)
+            raise TelecomUnavailable
+
+    def sign_in_with_code(self, phone: str, code: str) -> Customer:
+        response = self._call("POST", "/login/code", json={"phone": phone, "code": code})
+        if response.status_code == 401:
+            raise SignInRefused
+        if response.status_code == 429:
+            raise SignInLocked
+        return self._parse(response, Customer)
+
     def balance(self, customer: Customer) -> BalanceData:
         return self._read(customer, "balance", BalanceData)
 

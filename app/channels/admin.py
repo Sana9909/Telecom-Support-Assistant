@@ -9,6 +9,12 @@ from app.storage.releases import Release, ReleaseNotFound, ReleaseStore, Skipped
 from knowledge.ingest import publish
 
 
+def token_matches(authorization: str, token: str | None) -> bool:
+    """With no token configured, nobody gets in."""
+    expected = f"Bearer {token}".encode()
+    return bool(token) and secrets.compare_digest(authorization.encode(), expected)
+
+
 class Publish(BaseModel):
     action: Literal["publish"]
     approver: Text
@@ -39,9 +45,7 @@ def build_admin_router(
     releases: ReleaseStore, admin_token: str | None, documents: Path | None
 ) -> APIRouter:
     def require_admin(authorization: Annotated[str, Header()] = "") -> None:
-        # With no token configured, nobody is an admin.
-        expected = f"Bearer {admin_token}".encode()
-        if not admin_token or not secrets.compare_digest(authorization.encode(), expected):
+        if not token_matches(authorization, admin_token):
             raise HTTPException(403, "Admin access required")
 
     router = APIRouter(prefix="/v1/knowledge", dependencies=[Depends(require_admin)])

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent desk</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d5d9de, #3b424a); --mine: light-dark(#dcebfa, #1d3a56); --soft: light-dark(#59636e, #a3adb8); }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 70rem; padding: 1rem; font: 1rem/1.5 system-ui, sans-serif; }
+  h1 { font-size: 1.1rem; margin: 0 0 1rem; }
+  h2 { font-size: 1rem; margin: 0; }
+  #signin { display: grid; gap: .5rem; max-width: 22rem; }
+  #desk { display: grid; grid-template-columns: 18rem 1fr; gap: 1rem; }
+  #signin[hidden], #desk[hidden] { display: none; }
+  @media (max-width: 45rem) { #desk { grid-template-columns: 1fr; } }
+  #queue { display: flex; flex-direction: column; gap: .5rem; }
+  #queue button { text-align: left; }
+  #queue button[aria-current=true] { outline: 2px solid; }
+  .soft { color: var(--soft); font-size: .875rem; }
+  #item { border: 1px solid var(--line); border-radius: .75rem; padding: 1rem; display: flex; flex-direction: column; gap: .75rem; min-width: 0; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0; }
+  dt { color: var(--soft); } dd { margin: 0; overflow-wrap: anywhere; }
+  #log { display: flex; flex-direction: column; gap: .5rem; max-height: 40vh; overflow-y: auto; }
+  .msg { max-width: 85%; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; align-self: flex-start; }
+  .mine { align-self: flex-end; background: var(--mine); }
+  #write { display: flex; gap: .5rem; } #write input { flex: 1; min-width: 0; }
+  #write[hidden] { display: none; }
+  input, button { font: inherit; padding: .55rem .8rem; border: 1px solid var(--line); border-radius: .5rem; }
+  button { cursor: pointer; } button:disabled { opacity: .6; cursor: default; }
+  .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+</style>
+</head>
+<body>
+<h1>Agent desk</h1>
+<form id="signin">
+  <label for="name">Your name, shown to customers</label>
+  <input id="name" maxlength="40" autocomplete="off" required>
+  <label for="token">Agent token</label>
+  <input id="token" type="password" autocomplete="off" required>
+  <button>Open desk</button>
+</form>
+<div id="status" role="status" class="soft"></div>
+<div id="desk" hidden>
+  <nav id="queue" aria-label="Open chats"></nav>
+  <main id="item"></main>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let token = "", items = [], openId = null, shown = "", unsent = null;
+
+async function api(path, body) {
+  const response = await fetch("/v1/desk" + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+    body: JSON.stringify(body ?? {}),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error("Request failed"), { status: response.status, detail: data.detail });
+  return data;
+}
+function el(tag, text, className = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
+}
+function button(text, action) {
+  const node = el("button", text);
+  node.type = "button";
+  node.onclick = async () => { node.disabled = true; await action(); node.disabled = false; };
+  return node;
+}
+// Checking in also tells the assistant that somebody is here.
+async function checkIn() {
+  try {
+    items = (await api("/checkin")).handovers;
+    $("status").textContent = items.length ? "" : "No one is waiting.";
+    draw();
+  } catch (error) {
+    if (error.status === 403) throw error;
+    $("status").textContent = "Couldn't reach the server. Trying again…";
+  }
+}
+async function act(path, body) {
+  try {
+    const result = await api(`/handovers/${openId}/${path}`, body);
+    if (path !== "messages" && !result.delivered) $("status").textContent = "The customer's app didn't get the update yet.";
+    await checkIn();
+    return result.delivered;
+  } catch (error) {
+    await checkIn();
+    $("status").textContent = error.detail ?? "That didn't work. Try again.";
+    return false;
+  }
+}
+const LABELS = { waiting: "Waiting", active: "Chatting", requested: "Callback" };
+function draw() {
+  $("queue").replaceChildren(...items.map(item => {
+    const node = button(`${LABELS[item.status]}: ${item.name ?? "Not signed in"}`, () => { openId = item.id; shown = ""; draw(); });
+    node.setAttribute("aria-current", item.id === openId);
+    return node;
+  }));
+  const item = items.find(i => i.id === openId);
+  if (!item) {
+    openId = null; shown = "";
+    return $("item").replaceChildren(el("p", "Choose a chat from the list.", "soft"));
+  }
+  const now = JSON.stringify([item.id, item.status, item.messages.length]);
+  if (now === shown) return; // keep what the agent is typing
+  shown = now;
+  const typed = $("reply")?.value ?? "";
+  const facts = document.createElement("dl");
+  const { summary } = item;
+  for (const [name, value] of [
+    ["Account", item.account_id ?? "Not signed in"], ["Phone", item.phone], ["Asked", summary.issue],
+    ["Topic", summary.journey?.replaceAll("_", " ")], ["Guides given", summary.steps_given.join(", ")],
+    ["Requests", summary.requests.join("; ")], ["Agent", item.agent], ["Trace", summary.trace_id],
+  ]) if (value) facts.append(el("dt", name), el("dd", value));
+  const parts = [el("h2", item.name ?? "Not signed in"), facts];
+  if (item.kind === "callback") parts.push(button("Mark call as made", () => act("end")));
+  else {
+    const log = el("div", ""); log.id = "log";
+    log.append(...item.messages.map(m => el("div", m.text, m.author === "customer" ? "msg" : m.author === "system" ? "soft" : "msg mine")));
+    parts.push(log);
+    if (item.status === "waiting") parts.push(button("Take this chat", () => act("accept", { agent: $("name").value })));
+    else parts.push(writeForm(typed), button("End chat", () => act("end")));
+  }
+  $("item").replaceChildren(...parts);
+  const log = $("log"); if (log) log.scrollTop = log.scrollHeight;
+}
+function writeForm(typed) {
+  const form = document.createElement("form"); form.id = "write";
+  const label = el("label", "Reply", "label"); label.htmlFor = "reply";
+  const input = document.createElement("input");
+  Object.assign(input, { id: "reply", maxLength: 2000, autocomplete: "off", placeholder: "Type a reply", required: true, value: typed });
+  const send = el("button", "Send");
+  form.append(label, input, send);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text || send.disabled) return;
+    send.disabled = true;
+    // The same ID on a retry, so the customer never sees it twice.
+    if (unsent?.text !== text || unsent.to !== openId) unsent = { to: openId, text, message_id: crypto.randomUUID() };
+    if (await act("messages", { message_id: unsent.message_id, text })) { unsent = null; $("reply").value = ""; }
+    else if (!$("status").textContent) $("status").textContent = "Not delivered. Select Send to try again.";
+    send.disabled = false;
+    $("reply")?.focus();
+  };
+  return form;
+}
+$("signin").addEventListener("submit", async event => {
+  event.preventDefault();
+  token = $("token").value; // kept in memory only
+  try {
+    await checkIn();
+  } catch {
+    $("status").textContent = "That token wasn't accepted.";
+    return;
+  }
+  $("token").value = "";
+  $("signin").hidden = true;
+  $("desk").hidden = false;
+  setInterval(() => checkIn().catch(() => { $("status").textContent = "Access ended. Reload the page."; }), 3000);
+});
+</script>
+</body>
+</html>

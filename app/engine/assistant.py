@@ -1,6 +1,7 @@
 """Works out what a message means in context, then gets the reply."""
 
 import re
+import uuid
 
 from app.engine.conversation import Reply
 from app.engine.policy import ACCOUNT_ACTIONS, ACCOUNT_READS, refusal
@@ -9,9 +10,12 @@ from app.services.accounts import AccountService
 from app.services.actions import (
     ActionNotFound, ActionService, InvalidToken, NoSuchChoice, NotEligible, Offer, REASONS, describe,
 )
+from app.services.handover import BACK, HandoverService
 from app.services.knowledge import KnowledgeReply, KnowledgeService
 from app.services.telecom import SignInExpired, TelecomUnavailable
-from app.storage.base import Action, Confirmation, Customer, Focus, Option, Topic
+from app.storage.base import (
+    Action, Confirmation, Customer, Focus, Handover, HandoverSummary, Option, Store, Topic,
+)
 from app.text import SIZE, closest, find_details, stem, subject, words
 
 KNOWLEDGE_JOURNEYS = {
@@ -44,17 +48,13 @@ CHECK_STATUS = {
 }
 CHOICES = {o.journey: o for o in (BALANCE, INVOICE, SUBSCRIPTIONS, BUY, CANCEL, PERSON)}
 
-# Journeys that need an agent desk (phase 6).
-NOT_BUILT = {
-    "handover": ("I can't connect you to a person in this version.", [HOURS]),
-}
-
 NEEDS_SIGN_IN = {
     "balance": "Please sign in to see your balance.",
     "invoice": "Please sign in to see your bill.",
     "subscriptions": "Please sign in to see your subscriptions.",
     "buy_bundle": "Please sign in to buy data.",
     "cancel_subscription": "Please sign in to cancel a subscription.",
+    "handover": "Sign in and I can ask them to call you.",
 }
 WRONG_ACCOUNT_TYPE = {
     "balance": ("You're on postpaid, so there is no prepaid balance to show. "
@@ -82,6 +82,19 @@ STATUS_WORDS = {"status", "through", "confirmed"}
 WHICH_BUNDLE = "Which bundle would you like?"
 WHICH_SUBSCRIPTION = "Which subscription do you want to cancel?"
 NOTHING_TO_CANCEL = "You have no active subscriptions."
+JOURNEY_NAMES = {
+    "plan_question": "Plans and products", "policy_question": "Policies",
+    "troubleshooting": "Fixing a phone problem", "balance": "Balance", "invoice": "Bill",
+    "subscriptions": "Subscriptions", "buy_bundle": "Buying data",
+    "cancel_subscription": "Cancelling a subscription",
+}
+CONSENT_BUTTONS = ["Yes", "No"]
+NO_DESK = "I can't connect you to a person from here."
+NOT_SHARED = "OK, nothing was shared. I can keep helping."
+CALLBACK_EXISTS = "You already have a callback request. Our support team will call you."
+CALLBACK_SAVED = "Your callback request is saved. Our support team will call you when they're open."
+QUEUED = ("You're number {position} in the queue. A person will reply here. "
+          "Until then I'll pass on what you write.")
 INVALID_BUTTON = "That button doesn't work here. Nothing was changed."
 YES_OR_NO_FIRST = "Please answer yes or no first."
 # Words that ask for a cancellation without saying which subscription.
@@ -96,9 +109,10 @@ FILLER = {"one", "instead", "phone", "mean", "wait", "actually", "sorry", "using
 class Assistant:
     def __init__(
         self, knowledge: KnowledgeService, accounts: AccountService | None = None,
-        actions: ActionService | None = None, router: Router | None = None,
+        actions: ActionService | None = None, handovers: HandoverService | None = None,
+        store: Store | None = None, router: Router | None = None,
     ):
-        self._parts = (knowledge, accounts, actions, router or RuleRouter())
+        self._parts = (knowledge, accounts, actions, handovers, store, router or RuleRouter())
 
     def __call__(
         self, text: str, topic: Topic, customer: Customer | None = None, conversation_id: str = ""
@@ -116,12 +130,14 @@ class _Exchange:
     """One message and its reply, for one customer."""
 
     def __init__(
-        self, knowledge, accounts, actions, router, customer: Customer | None,
+        self, knowledge, accounts, actions, handovers, store, router, customer: Customer | None,
         conversation_id: str,
     ):
         self._knowledge: KnowledgeService = knowledge
         self._accounts: AccountService | None = accounts
         self._actions: ActionService | None = actions
+        self._handovers: HandoverService | None = handovers
+        self._store: Store | None = store
         self._router: Router = router
         self._customer = customer
         self._conversation_id = conversation_id
@@ -131,7 +147,20 @@ class _Exchange:
         said = set(words(text)) - {"please"}
         if offer and said and (said <= YES or said <= NO):
             return self._answer_offer(offer, said <= YES, topic)
+        # Offers of one kind close the other, so a "yes" has only one meaning.
+        consent = None
+        if self._handovers and not offer:
+            consent = self._handovers.open_offer(self._conversation_id)
+        if consent and said and (said <= YES or said <= NO):
+            return self._answer_consent(consent, said <= YES, topic)
         reply = self._understand(text, topic)
+        if consent and reply.route == "unclear":
+            return reply.model_copy(update={
+                "text": f"{YES_OR_NO_FIRST} {self._consent_text(consent)}",
+                "buttons": CONSENT_BUTTONS, "topic": topic.model_copy(update={"options": []}),
+            })
+        if consent and reply.route != "handover":
+            self._handovers.close_offers(self._conversation_id)
         if offer and reply.route == "unclear":
             # Keep the offer open, but make sure the next "yes" is about it.
             return reply.model_copy(update={
@@ -243,11 +272,104 @@ class _Exchange:
             return self._read_account(route, text, topic)
         if route.journey in ACCOUNT_ACTIONS:
             return self._change_account(route, text, topic)
-        message, options = NOT_BUILT[route.journey]
-        return self._finish(
-            Reply(text=message), route.journey, topic, text,
-            options=options, details=route.details, confidence=route.confidence,
+        return self._hand_over(text, topic, route.confidence)
+
+    # Passing the chat to a person
+
+    def _hand_over(self, text: str, topic: Topic, confidence: float = 1.0) -> Reply:
+        desk = self._handovers
+        if desk is None:  # no agent desk is connected
+            return self._finish(
+                Reply(text=NO_DESK), "handover", topic, text, options=[HOURS], confidence=confidence)
+        desk.close_offers(self._conversation_id)
+        if desk.is_open() and desk.has_room():
+            kind, reason = "chat", ""
+        else:
+            kind, reason = "callback", (
+                "Nobody is free at the moment." if desk.is_open()
+                else f"Our support team is closed now. It opens {desk.next_opening()}."
+            )
+            if self._customer is None:
+                return self._said_handover(
+                    f"{reason} {NEEDS_SIGN_IN['handover']}", "needs_sign_in", topic, confidence)
+            if desk.callback_for(self._customer.account_id):
+                return self._said_handover(
+                    f"{reason} {CALLBACK_EXISTS}", "callback_requested", topic, confidence)
+        summary = self._summary(text)
+        offer = desk.offer(self._conversation_id, self._customer, summary, kind)
+        return self._said_handover(
+            f"{reason} {self._consent_text(offer)}".strip(), "needs_consent", topic, confidence,
+            CONSENT_BUTTONS,
         )
+
+    def _said_handover(
+        self, message: str, answer: str, topic: Topic, confidence: float = 1.0,
+        buttons: list[str] = [],
+    ) -> Reply:
+        # The topic keeps the customer's question, ready for when they come back.
+        after = topic.model_copy(update={"options": []})
+        return Reply(
+            text=message, route="handover", confidence=confidence, answer=answer,
+            buttons=buttons, topic=after,
+        )
+
+    def _summary(self, text: str) -> HandoverSummary:
+        turns = self._store.list_turns(self._conversation_id)
+        taps = {"confirm", "not now", "check the status"}
+        asked = [
+            t for t in turns
+            if t.route not in (None, "handover", "unclear")
+            and t.text.casefold() not in taps and not set(words(t.text)) <= YES | NO
+        ]
+        last = asked[-1] if asked else None
+        steps = [s.title for t in turns if t.route == "troubleshooting" for s in t.sources]
+        requests = []
+        for action in self._store.actions_in(self._conversation_id):
+            if self._customer and action.status not in ("offered", "closed"):
+                action = self._actions.status(action.id, self._customer)
+                what = "Buy" if action.kind == "buy_bundle" else "Cancel"
+                reference = f", {action.reference}" if action.reference else ""
+                requests.append(f"{what} {action.item}: {action.status}{reference}")
+        return HandoverSummary(
+            issue=last.text if last else text, journey=last.route if last else None,
+            steps_given=list(dict.fromkeys(steps)), requests=requests,
+            trace_id=turns[-1].trace_id if turns else uuid.uuid4().hex,
+        )
+
+    @staticmethod
+    def _consent_text(offer: Handover) -> str:
+        """Everything the agent will see, taken from the saved record."""
+        shared, summary = [], offer.summary
+        if offer.account_id:
+            shared.append(f"Name and account: {offer.name}, {offer.account_id}")
+        shared.append(f"What you asked: \u201c{summary.issue}\u201d")
+        if summary.journey in JOURNEY_NAMES:
+            shared.append(f"Topic: {JOURNEY_NAMES[summary.journey]}")
+        if summary.steps_given:
+            shared.append(f"Guides I gave you: {', '.join(summary.steps_given)}")
+        if summary.requests:
+            shared.append(f"Your requests: {'; '.join(summary.requests)}")
+        shared.append("A trace number, to look up this chat if something went wrong")
+        if offer.kind == "callback":
+            shared.append(f"Your phone number ending {offer.phone[-4:]}")
+            start, end = "I can ask them to call you.", "Shall I request the call?"
+        else:
+            shared.append("What you write until the chat ends")
+            start, end = "I can connect you to a person.", "Shall I connect you?"
+        lines = "\n".join(f"- {line}" for line in shared)
+        return f"{start} I would share:\n{lines}\n\n{end} Reply yes or no."
+
+    def _answer_consent(self, offer: Handover, agreed: bool, topic: Topic) -> Reply:
+        if not agreed:
+            self._handovers.close_offers(self._conversation_id)
+            return self._said_handover(NOT_SHARED, "closed", topic)
+        if not self._handovers.agree(offer):
+            return self._hand_over(offer.summary.issue, topic)  # needs a new consent
+        if offer.kind == "callback":
+            return self._said_handover(CALLBACK_SAVED, "callback_requested", topic)
+        position = self._handovers.position(offer)
+        return self._said_handover(
+            QUEUED.format(position=position), "handover_waiting", topic, buttons=[BACK])
 
     def _read_account(self, route: Route, text: str, topic: Topic) -> Reply:
         journey, details = route.journey, dict(route.details)

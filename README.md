@@ -1,10 +1,11 @@
 # Telecom support assistant
 
-Phase 5 of 8. The assistant answers questions from approved documents. Signed-in
+Phase 6 of 8. The assistant answers questions from approved documents. Signed-in
 customers can see their balance, bills and subscriptions, buy data and cancel
-subscriptions through a mock telecom API. Handover to a person is recognised but
-not built yet, and the reply says so. All documents, accounts and payments are
-synthetic. There is no model.
+subscriptions through a mock telecom API. Anyone can ask for a person. The same
+engine serves the web chat and a messaging channel, tested with a mock provider
+and a mock agent desk. All documents, accounts and payments are synthetic. There
+is no model.
 
 ## Set up (PowerShell, Python 3.12)
 
@@ -69,6 +70,42 @@ or by typing yes. `app/services/actions.py` holds the steps and approved wording
 `POST /v1/conversations/{id}/selections` takes a button tap.
 `GET /v1/actions/{id}` returns the true status to its owner.
 
+## Handover to a person
+
+Set `AGENT_TOKEN` before starting the assistant, then open
+http://127.0.0.1:8010/desk with that token. With no token set, the desk refuses
+everyone. All agents share the token until staff sign-in exists.
+
+- Support hours are in `app/services/handover.py` and use the computer's clock and
+  time zone. A test checks that they match the published hours document.
+- A chat is offered only while a desk page is open and fewer than 5 customers are
+  waiting. Otherwise a signed-in customer can ask for a callback.
+- The customer sees what will be shared before agreeing, and the agent gets only
+  that and what is written afterwards.
+- While a person has the chat, the assistant only passes messages on. The customer
+  can return with "Back to the assistant" at any time.
+
+## Messaging channel
+
+Set the same `MESSAGING_SECRET` for the assistant and the mock provider. Any long
+random text will do. With no secret set, the webhook refuses everything.
+
+    .venv\Scripts\python -m uvicorn mock_messaging.main:create_app --factory --port 8012
+
+Open http://127.0.0.1:8012 for a mock phone. It also shows the sign-in codes.
+
+- `POST /v1/channels/messaging/webhook` takes events signed with HMAC-SHA256 over
+  the timestamp and body, and refuses any older than 5 minutes.
+- Customers sign in with a one-time code sent to the number they write from.
+  Codes are never saved.
+- An event is handled once. If its reply cannot be delivered, the webhook returns
+  503, and the repeated event resends the reply without repeating the action.
+- A desk message that cannot be delivered goes out with the next message, or when
+  the agent sends it again. There is no background retry yet.
+
+`app/channels/messaging.py` and `app/services/messaging.py` hold all the channel
+code. A real provider will need its own signature, event and button formats there.
+
 ## Knowledge releases
 
 Documents are in `knowledge/documents/`. Raise `version` when you change one,
@@ -116,4 +153,5 @@ It exits with an error if any turn fails or was not saved.
 | `knowledge/` | Approved documents and publishing |
 | `mock_telecom/` | Mock telecom API and synthetic accounts |
 | `evaluation/` | Test cases and replay runner |
-| `web/` | Chat page |
+| `mock_messaging/` | Mock messaging provider |
+| `web/` | Chat, agent desk and mock phone pages |

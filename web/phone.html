@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mock phone</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d5d9de, #3b424a); --mine: light-dark(#dcf3e0, #1f4329); --soft: light-dark(#59636e, #a3adb8); }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 26rem; height: 100dvh; padding: .75rem; display: flex; flex-direction: column; gap: .5rem; font: 1rem/1.5 system-ui, sans-serif; }
+  h1 { font-size: 1.1rem; margin: 0; }
+  #log { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: .5rem; }
+  .msg { max-width: 90%; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; align-self: flex-start; }
+  .mine { align-self: flex-end; background: var(--mine); }
+  .choices { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .row { display: flex; gap: .5rem; align-items: center; } .row input { flex: 1; min-width: 0; }
+  .soft { color: var(--soft); font-size: .875rem; min-height: 1.3rem; }
+  input, button { font: inherit; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: .5rem; }
+</style>
+</head>
+<body>
+<h1>Mock phone</h1>
+<label class="row">Number <input id="phone" value="5550100" inputmode="tel" autocomplete="off"></label>
+<div id="sms" class="soft" role="status"></div>
+<main id="log" role="log" aria-label="Messages"></main>
+<div id="status" class="soft" role="status"></div>
+<form id="form" class="row"><input id="text" aria-label="Message" placeholder="Type a message" autocomplete="off" required><button id="send">Send</button></form>
+<script>
+const $ = id => document.getElementById(id);
+let shown = 0;
+function add(text, className) {
+  const el = document.createElement("div");
+  el.textContent = text; el.className = className;
+  $("log").append(el); $("log").scrollTop = $("log").scrollHeight;
+  return el;
+}
+async function check() {
+  const phone = $("phone").value;
+  try {
+    const inbox = await (await fetch("/inbox/" + encodeURIComponent(phone))).json();
+    if (phone !== $("phone").value) return;
+    $("sms").textContent = inbox.sms.length ? `Text message: your code is ${inbox.sms.at(-1).code}` : "";
+    const fresh = inbox.messages.slice(shown);
+    shown = inbox.messages.length;
+    for (const message of fresh) {
+      add(message.text, "msg");
+      if (!message.buttons.length) continue;
+      add("", "choices").append(...message.buttons.map(b => {
+        const button = document.createElement("button");
+        button.type = "button"; button.textContent = b.label;
+        button.onclick = () => send(b.label, { payload: b.payload }); // old buttons stay, as on a real phone
+        return button;
+      }));
+    }
+  } catch { $("sms").textContent = "Can't reach the mock provider."; }
+}
+async function send(label, typed) {
+  add(label, "msg mine");
+  $("status").textContent = "Sending…";
+  const response = await fetch("/type", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ phone: $("phone").value, ...typed }),
+  }).catch(() => null);
+  const status = response?.ok ? (await response.json()).status : 0;
+  $("status").textContent = status === 200 ? "" : `The assistant didn't take that message (${status}).`;
+  await check();
+}
+$("form").addEventListener("submit", event => {
+  event.preventDefault();
+  const text = $("text").value.trim(); $("text").value = "";
+  if (text) send(text, { text });
+});
+$("phone").addEventListener("change", () => { shown = 0; $("log").replaceChildren(); check(); });
+check(); setInterval(check, 2000);
+</script>
+</body>
+</html>

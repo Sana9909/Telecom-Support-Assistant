@@ -42,6 +42,60 @@ class Confirmation(BaseModel):
     expires_at: datetime
 
 
+class HandoverSummary(BaseModel):
+    """What an agent is told. The customer is shown the same before agreeing."""
+
+    issue: str
+    journey: str | None = None
+    steps_given: list[str] = []
+    requests: list[str] = []
+    trace_id: str
+
+
+class Handover(BaseModel):
+    """A chat passed to a person, or a request to be called back."""
+
+    id: str
+    conversation_id: str
+    kind: Literal["chat", "callback"]
+    status: Literal["offered", "waiting", "active", "requested", "ended", "closed"]
+    account_id: str | None = None
+    name: str | None = None
+    phone: str | None = Field(default=None, repr=False)  # only for a callback
+    summary: HandoverSummary
+    agent: str | None = None
+    created_at: datetime
+    expires_at: datetime
+    queued_at: datetime | None = None
+
+
+class DeskMessage(BaseModel):
+    seq: int
+    handover_id: str
+    author: str  # "customer", "system" or the agent's name
+    text: str
+    created_at: datetime
+
+
+class ChannelUser(BaseModel):
+    """A messaging customer's chat and sign-in."""
+
+    sender: str = Field(repr=False)
+    conversation_id: str
+    session_token: str | None = Field(default=None, repr=False)
+    question: str | None = None  # asked again once they are signed in
+    code_expires_at: datetime | None = None
+
+
+class Outgoing(BaseModel):
+    """A message to deliver on the messaging channel."""
+
+    key: str
+    conversation_id: str
+    text: str
+    buttons: list[dict[str, str]] = []
+
+
 class Source(BaseModel):
     id: str
     version: int
@@ -84,7 +138,7 @@ class Turn(BaseModel):
     answer: str | None = None  # how a knowledge answer ended, such as "conflict"
     sources: list[Source] = []
     confirmation: Confirmation | None = None
-    outcome: str  # "replied" or "failed"
+    outcome: str  # "replied", "failed" or "with_agent"
     latency_ms: int
     created_at: str
 
@@ -130,6 +184,55 @@ class Store(Protocol):
         """Save the action only if its stored status is still `expected`.
         Cosmos DB does the same with an ETag check."""
         ...
+
+    def actions_in(self, conversation_id: str) -> list[Action]: ...
+
+    def add_handover(self, handover: Handover) -> None: ...
+
+    def get_handover(self, handover_id: str) -> Handover | None: ...
+
+    def handover_in(self, conversation_id: str, statuses: tuple[str, ...]) -> Handover | None: ...
+
+    def handovers_with(self, statuses: tuple[str, ...]) -> list[Handover]:
+        """Oldest in the queue first."""
+        ...
+
+    def change_handover(self, handover: Handover, expected: str) -> bool:
+        """Save only if the stored status is still `expected`."""
+        ...
+
+    def add_desk_message(
+        self, handover_id: str, key: str, author: str, text: str, at: datetime
+    ) -> bool:
+        """Save once per key, only while the handover is waiting or active.
+        Returns whether the message is saved."""
+        ...
+
+    def desk_messages(self, conversation_id: str, after: int = 0) -> list[DeskMessage]: ...
+
+    def desk_seen(self) -> datetime | None: ...
+
+    def set_desk_seen(self, at: datetime) -> None: ...
+
+    def channel_user(self, sender: str) -> ChannelUser:
+        """The sender's record, with a new conversation the first time."""
+        ...
+
+    def channel_user_in(self, conversation_id: str) -> ChannelUser | None: ...
+
+    def save_channel_user(self, user: ChannelUser) -> None: ...
+
+    def event_seen(self, event_id: str) -> bool: ...
+
+    def mark_event(self, event_id: str) -> None: ...
+
+    def add_outgoing(self, message: Outgoing) -> None:
+        """Queue a message once per key."""
+        ...
+
+    def undelivered(self, conversation_id: str) -> list[Outgoing]: ...
+
+    def mark_delivered(self, key: str) -> None: ...
 
     def create_session(self, customer: Customer, expires: datetime) -> str: ...
 
