@@ -99,6 +99,17 @@ function addReply(turn) {
     });
   }
   document.querySelector(".choices")?.remove(); // only the latest choices apply
+  if (turn.confirmation) {
+    const el = add("choices", "");
+    for (const [choice, label] of [["confirm", "Confirm"], ["decline", "Not now"]]) {
+      const button = document.createElement("button");
+      const tap = { message_id: crypto.randomUUID(), token: turn.confirmation.token, choice };
+      button.type = "button";
+      button.textContent = label;
+      button.onclick = () => deliver("selections", tap); // a retry reuses the same ID
+      el.append(button);
+    }
+  }
   waiting = turn.answer === "needs_sign_in" ? turn.text : null;
   if (waiting && !signedIn) {
     const button = document.createElement("button");
@@ -136,27 +147,36 @@ $("form").addEventListener("submit", async event => {
   const text = $("text").value.trim();
   if (!text || $("send").disabled) return;
   if (pending?.text !== text) pending = { message_id: crypto.randomUUID(), text };
-  busy(true, "Sending…");
-  try {
-    const turn = await api(`/conversations/${await conversationId()}/messages`, post(pending));
+  if (await deliver("messages", pending)) {
     pending = null;
     $("text").value = "";
-    add("msg mine", turn.text);
-    addReply(turn);
-    busy(false);
-  } catch (error) {
-    if (error.status === 401) {
-      showAccount({ signed_in: false });
-      busy(false, "Your sign-in has ended. Sign in, then select Send again.");
-      openSignIn();
-      return;
-    }
-    busy(false, error.status === 404
-      ? "This chat no longer exists. Select New chat to start again."
-      : "Your message wasn't sent. Select Send to try again.");
   }
   $("text").focus();
 });
+async function deliver(path, body) {
+  const choices = () => document.querySelectorAll(".choices button");
+  busy(true, "Sending…");
+  choices().forEach(b => { b.disabled = true; });
+  try {
+    const turn = await api(`/conversations/${await conversationId()}/${path}`, post(body));
+    add("msg mine", turn.text);
+    addReply(turn);
+    busy(false);
+    return true;
+  } catch (error) {
+    choices().forEach(b => { b.disabled = false; });
+    if (error.status === 401) {
+      showAccount({ signed_in: false });
+      busy(false, "Your sign-in has ended. Sign in, then try again.");
+      openSignIn();
+      return false;
+    }
+    busy(false, error.status === 404
+      ? "This chat no longer exists. Select New chat to start again."
+      : "Your message wasn't sent. Try again.");
+    return false;
+  }
+}
 function newChat() {
   localStorage.removeItem(KEY);
   pending = waiting = null;

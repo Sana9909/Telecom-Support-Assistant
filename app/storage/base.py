@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
@@ -12,6 +13,33 @@ class Customer(BaseModel):
     name: str
     phone: str = Field(repr=False)
     token: str = Field(repr=False)  # lets the telecom API check ownership itself
+
+
+class Action(BaseModel):
+    """One account change, from offer to outcome."""
+
+    id: str  # also the idempotency key sent to the telecom API
+    conversation_id: str
+    account_id: str
+    kind: Literal["buy_bundle", "cancel_subscription"]
+    item: str
+    price: Decimal
+    status: Literal[
+        "offered", "confirmed", "submitted", "completed", "failed", "unknown", "closed"
+    ]
+    created_at: datetime
+    expires_at: datetime
+    submitted_at: datetime | None = None
+    reason: str | None = None
+    reference: str | None = None
+
+
+class Confirmation(BaseModel):
+    """What the confirm and decline buttons send back. Shown once, never stored."""
+
+    token: str
+    action_id: str
+    expires_at: datetime
 
 
 class Source(BaseModel):
@@ -55,6 +83,7 @@ class Turn(BaseModel):
     buttons: list[str]
     answer: str | None = None  # how a knowledge answer ended, such as "conflict"
     sources: list[Source] = []
+    confirmation: Confirmation | None = None
     outcome: str  # "replied" or "failed"
     latency_ms: int
     created_at: str
@@ -83,6 +112,23 @@ class Store(Protocol):
     def claim(self, conversation_id: str, account_id: str) -> str:
         """Link a conversation to an account once. Returns the account it is
         linked to, which may be an earlier one."""
+        ...
+
+    def add_action(self, action: Action, token_hash: str) -> None:
+        """Save a new offer and close any other open one in the conversation."""
+        ...
+
+    def get_action(self, action_id: str) -> Action | None: ...
+
+    def find_action(self, token_hash: str) -> Action | None: ...
+
+    def open_offer(self, conversation_id: str) -> Action | None: ...
+
+    def actions_with_status(self, account_id: str, statuses: tuple[str, ...]) -> list[Action]: ...
+
+    def change_action(self, action: Action, expected: str) -> bool:
+        """Save the action only if its stored status is still `expected`.
+        Cosmos DB does the same with an ETag check."""
         ...
 
     def create_session(self, customer: Customer, expires: datetime) -> str: ...

@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.storage.base import Customer, Topic, Turn
+from app.storage.base import Action, Customer, Topic, Turn
 from app.storage.releases import Release, ReleaseNotFound
 
 SCHEMA = """
@@ -30,6 +30,16 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at REAL NOT NULL,
     body TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS actions (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id),
+    account_id TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL,
+    body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS actions_by_conversation ON actions (conversation_id, status);
+CREATE INDEX IF NOT EXISTS actions_by_account ON actions (account_id, status);
 CREATE TABLE IF NOT EXISTS topics (
     conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
     body TEXT NOT NULL
@@ -108,7 +118,7 @@ class SqliteStore(_Database):
             added = db.execute(
                 "INSERT INTO turns (conversation_id, message_id, body) VALUES (?, ?, ?) "
                 "ON CONFLICT (conversation_id, message_id) DO NOTHING",
-                (conversation_id, turn.message_id, turn.model_dump_json()),
+                (conversation_id, turn.message_id, turn.model_dump_json(exclude={"confirmation"})),
             ).rowcount
             if added and topic is not None:
                 db.execute(
@@ -132,6 +142,59 @@ class SqliteStore(_Database):
         with self._connect() as db:
             db.execute("INSERT OR IGNORE INTO owners VALUES (?, ?)", (conversation_id, account_id))
         return self.owner(conversation_id)
+
+    def add_action(self, action: Action, token_hash: str) -> None:
+        with self._connect() as db:
+            # Take the write lock first, so two offers cannot both stay open.
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT body FROM actions WHERE conversation_id = ? AND status = 'offered'",
+                (action.conversation_id,),
+            ).fetchall()
+            for (body,) in rows:
+                old = Action.model_validate_json(body).model_copy(
+                    update={"status": "closed", "reason": "replaced"}
+                )
+                db.execute(
+                    "UPDATE actions SET status = ?, body = ? WHERE id = ?",
+                    (old.status, old.model_dump_json(), old.id),
+                )
+            db.execute(
+                "INSERT INTO actions VALUES (?, ?, ?, ?, ?, ?)",
+                (action.id, action.conversation_id, action.account_id, token_hash,
+                 action.status, action.model_dump_json()),
+            )
+
+    def get_action(self, action_id: str) -> Action | None:
+        return self._one_action("id = ?", action_id)
+
+    def find_action(self, token_hash: str) -> Action | None:
+        return self._one_action("token_hash = ?", token_hash)
+
+    def open_offer(self, conversation_id: str) -> Action | None:
+        return self._one_action("status = 'offered' AND conversation_id = ?", conversation_id)
+
+    def _one_action(self, where: str, value: str) -> Action | None:
+        with self._connect() as db:
+            row = db.execute(f"SELECT body FROM actions WHERE {where}", (value,)).fetchone()
+        return Action.model_validate_json(row[0]) if row else None
+
+    def actions_with_status(self, account_id: str, statuses: tuple[str, ...]) -> list[Action]:
+        marks = ", ".join("?" * len(statuses))
+        with self._connect() as db:
+            rows = db.execute(
+                f"SELECT body FROM actions WHERE account_id = ? AND status IN ({marks})",
+                (account_id, *statuses),
+            ).fetchall()
+        return [Action.model_validate_json(row[0]) for row in rows]
+
+    def change_action(self, action: Action, expected: str) -> bool:
+        with self._connect() as db:
+            changed = db.execute(
+                "UPDATE actions SET status = ?, body = ? WHERE id = ? AND status = ?",
+                (action.status, action.model_dump_json(), action.id, expected),
+            ).rowcount
+        return changed == 1
 
     def create_session(self, customer: Customer, expires: datetime) -> str:
         token = secrets.token_urlsafe(32)

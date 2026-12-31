@@ -1,9 +1,10 @@
 # Telecom support assistant
 
-Phase 4 of 8. The assistant answers questions from approved documents, and shows
-signed-in customers their balance, bills and subscriptions from a mock telecom
-API. Purchases, cancellations and handover are recognised but not built yet, and
-the reply says so. All documents and accounts are synthetic. There is no model.
+Phase 5 of 8. The assistant answers questions from approved documents. Signed-in
+customers can see their balance, bills and subscriptions, buy data and cancel
+subscriptions through a mock telecom API. Handover to a person is recognised but
+not built yet, and the reply says so. All documents, accounts and payments are
+synthetic. There is no model.
 
 ## Set up (PowerShell, Python 3.12)
 
@@ -32,13 +33,41 @@ its ID can read it. `data/chat.db` holds chats and sign-in tokens unencrypted.
 - The account always comes from the signed-in session, never from the chat.
 - `app/engine/policy.py` checks every read, and the telecom API checks again.
 - A chat is linked to the first account used in it and opens only for that one.
+- Restarting the mock telecom API resets its accounts and orders.
 - Sessions last 30 minutes. Set `COOKIE_SECURE=1` when serving over HTTPS.
 
 To test failures, set `mode` to `error`, `timeout` or `none`:
 
     Invoke-RestMethod -Method Post http://127.0.0.1:8011/faults -ContentType application/json -Body '{"read":"balance","mode":"timeout"}'
 
+`read` can also be `offers`, `orders` or `order_status`. For `orders`, the mode
+`lost` carries out the order but loses its reply. To change a bundle price, post
+`{"bundle":"5gb","price":"10.00"}` to `/prices`.
+
 `TELECOM_URL` points the assistant at another telecom API.
+
+## Account actions
+
+Buying data and cancelling a subscription always need a confirmation, by button
+or by typing yes. `app/services/actions.py` holds the steps and approved wording.
+
+    offered -> confirmed -> submitted -> completed, failed or unknown
+    offered -> closed        unknown -> completed or failed
+
+- A button token works once, for one customer, chat, item and price. Only its
+  hash is stored, so after a page reload the customer types yes instead.
+- Offers last 5 minutes. A new request or a change of topic closes them.
+- Price and eligibility are checked again before sending. A new price means a new
+  offer.
+- An order is sent once and never resent. With no clear answer the status is
+  unknown, and the assistant looks the order up by its ID.
+- An order that cannot be found counts as failed only 2 minutes after sending.
+  Agree this limit with the real telecom API's owner.
+- Unknown orders are looked up when the customer asks. There is no background
+  check yet.
+
+`POST /v1/conversations/{id}/selections` takes a button tap.
+`GET /v1/actions/{id}` returns the true status to its owner.
 
 ## Knowledge releases
 

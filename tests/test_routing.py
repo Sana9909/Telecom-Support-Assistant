@@ -37,12 +37,10 @@ def ids(reply):
 
 READS = {
     "balance": "bal?", "invoice": "why is my bill high",
-    "subscriptions": "what am i subscribed to",
+    "subscriptions": "what am i subscribed to", "buy_bundle": "add 5gb",
+    "cancel_subscription": "stop the music thing",
 }
-NOT_BUILT = {
-    "buy_bundle": "add 5gb",
-    "cancel_subscription": "stop the music thing", "handover": "agent pls",
-}
+NOT_BUILT = {"handover": "agent pls"}
 
 
 @pytest.mark.parametrize("journey,text", NOT_BUILT.items())
@@ -54,14 +52,9 @@ def test_unbuilt_journeys_are_recognised_but_never_claimed(chat, journey, text):
 
 
 @pytest.mark.parametrize("journey,text", READS.items())
-def test_account_reads_ask_for_sign_in_first(chat, journey, text):
+def test_account_journeys_ask_for_sign_in_first(chat, journey, text):
     [reply] = chat(text)
     assert (reply.route, reply.answer) == (journey, "needs_sign_in")
-
-
-def test_actions_say_nothing_changed(chat):
-    assert "Nothing has been bought" in chat("add 5gb")[0].text
-    assert "Nothing has been cancelled" in chat("stop the music thing")[0].text
 
 
 def test_account_access_for_someone_else_is_refused(chat):

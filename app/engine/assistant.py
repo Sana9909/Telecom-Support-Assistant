@@ -3,13 +3,16 @@
 import re
 
 from app.engine.conversation import Reply
-from app.engine.policy import ACCOUNT_READS, refusal
+from app.engine.policy import ACCOUNT_ACTIONS, ACCOUNT_READS, refusal
 from app.engine.router import ORDINALS, Route, Router, RuleRouter
 from app.services.accounts import AccountService
+from app.services.actions import (
+    ActionNotFound, ActionService, InvalidToken, NoSuchChoice, NotEligible, Offer, REASONS, describe,
+)
 from app.services.knowledge import KnowledgeReply, KnowledgeService
 from app.services.telecom import SignInExpired, TelecomUnavailable
-from app.storage.base import Customer, Focus, Option, Topic
-from app.text import SIZE, find_details, subject, words
+from app.storage.base import Action, Confirmation, Customer, Focus, Option, Topic
+from app.text import SIZE, closest, find_details, stem, subject, words
 
 KNOWLEDGE_JOURNEYS = {
     "plan": "plan_question", "faq": "plan_question",
@@ -35,13 +38,14 @@ PROBLEMS = [
     for label in ("Mobile data not working", "Slow mobile internet",
                   "Cannot make or receive calls", "Cannot send text messages", "SIM not detected")
 ]
+CHECK_STATUS = {
+    journey: Option(label="Check the status", journey=journey, query="status")
+    for journey in ACCOUNT_ACTIONS
+}
 CHOICES = {o.journey: o for o in (BALANCE, INVOICE, SUBSCRIPTIONS, BUY, CANCEL, PERSON)}
 
-# Journeys that need actions or an agent desk (phases 5 and 6).
+# Journeys that need an agent desk (phase 6).
 NOT_BUILT = {
-    "buy_bundle": ("I can't buy data for you in this version. Nothing has been bought.", [PLANS]),
-    "cancel_subscription": (
-        "I can't cancel subscriptions in this version. Nothing has been cancelled.", [HOURS]),
     "handover": ("I can't connect you to a person in this version.", [HOURS]),
 }
 
@@ -49,12 +53,16 @@ NEEDS_SIGN_IN = {
     "balance": "Please sign in to see your balance.",
     "invoice": "Please sign in to see your bill.",
     "subscriptions": "Please sign in to see your subscriptions.",
+    "buy_bundle": "Please sign in to buy data.",
+    "cancel_subscription": "Please sign in to cancel a subscription.",
 }
 WRONG_ACCOUNT_TYPE = {
     "balance": ("You're on postpaid, so there is no prepaid balance to show. "
                 "I can show your bill instead.", [INVOICE, USAGE]),
     "invoice": ("You're on prepaid, so there are no bills. "
                 "I can show your balance instead.", [BALANCE]),
+    "buy_bundle": ("Data bundles are for prepaid customers, and you're on postpaid. "
+                   "You could change plan instead.", [PLANS]),
 }
 AFTER_READ = {"balance": [PLANS], "invoice": [DISPUTE], "subscriptions": []}
 UNAVAILABLE = "I can't reach your account details right now. Please try again in a few minutes."
@@ -68,7 +76,18 @@ STEPS_FAILED = "Sorry those steps didn't fix it. What would you like to do next?
 
 OLDER = {"previous", "before", "earlier", "last", "older"}
 WHY = {"why", "high", "higher", "up", "increase", "increased", "expensive", "more"}
-YES_NO = {"yes", "yeah", "yep", "yup", "sure", "no", "nope"}
+YES = {"yes", "yeah", "yep", "yup", "sure"}
+NO = {"no", "nope"}
+STATUS_WORDS = {"status", "through", "confirmed"}
+WHICH_BUNDLE = "Which bundle would you like?"
+WHICH_SUBSCRIPTION = "Which subscription do you want to cancel?"
+NOTHING_TO_CANCEL = "You have no active subscriptions."
+INVALID_BUTTON = "That button doesn't work here. Nothing was changed."
+YES_OR_NO_FIRST = "Please answer yes or no first."
+# Words that ask for a cancellation without saying which subscription.
+CANCEL_WORDS = {stem(w) for w in (
+    "stop cancel remove deactivate end off turn rid unsubscribe subscription service thing "
+    "anymore first second third other").split()}
 POINTERS = {"it", "its", "that", "those", "them", "one"}
 FIX_WORDS = {"work", "help", "fix", "try", "tried", "same", "problem", "issue", "happen", "already"}
 FILLER = {"one", "instead", "phone", "mean", "wait", "actually", "sorry", "using"}
@@ -77,31 +96,63 @@ FILLER = {"one", "instead", "phone", "mean", "wait", "actually", "sorry", "using
 class Assistant:
     def __init__(
         self, knowledge: KnowledgeService, accounts: AccountService | None = None,
-        router: Router | None = None,
+        actions: ActionService | None = None, router: Router | None = None,
     ):
-        self._parts = (knowledge, accounts, router or RuleRouter())
+        self._parts = (knowledge, accounts, actions, router or RuleRouter())
 
-    def __call__(self, text: str, topic: Topic, customer: Customer | None = None) -> Reply:
-        return _Exchange(*self._parts, customer).reply(text, topic)
+    def __call__(
+        self, text: str, topic: Topic, customer: Customer | None = None, conversation_id: str = ""
+    ) -> Reply:
+        return _Exchange(*self._parts, customer, conversation_id).reply(text, topic)
+
+    def tap(
+        self, token: str, choice: str, topic: Topic, customer: Customer | None,
+        conversation_id: str,
+    ) -> Reply:
+        return _Exchange(*self._parts, customer, conversation_id).tap(token, choice, topic)
 
 
 class _Exchange:
     """One message and its reply, for one customer."""
 
-    def __init__(self, knowledge, accounts, router, customer: Customer | None):
+    def __init__(
+        self, knowledge, accounts, actions, router, customer: Customer | None,
+        conversation_id: str,
+    ):
         self._knowledge: KnowledgeService = knowledge
         self._accounts: AccountService | None = accounts
+        self._actions: ActionService | None = actions
         self._router: Router = router
         self._customer = customer
+        self._conversation_id = conversation_id
 
     def reply(self, text: str, topic: Topic) -> Reply:
+        offer = self._actions.live(self._conversation_id) if self._customer else None
+        said = set(words(text)) - {"please"}
+        if offer and said and (said <= YES or said <= NO):
+            return self._answer_offer(offer, said <= YES, topic)
+        reply = self._understand(text, topic)
+        if offer and reply.route == "unclear":
+            # Keep the offer open, but make sure the next "yes" is about it.
+            return reply.model_copy(update={
+                "text": f"{YES_OR_NO_FIRST} {describe(offer)}", "buttons": ["Yes", "No"],
+                "topic": topic.model_copy(update={"options": []}),
+            })
+        if offer and reply.route not in ACCOUNT_ACTIONS:
+            self._actions.close_offers(self._conversation_id)
+        return reply
+
+    def _understand(self, text: str, topic: Topic) -> Reply:
         said = words(text)
         if option := self._chosen(text, topic):
             return self._open(option, topic)
-        if said and set(said) <= YES_NO:
+        if said and set(said) <= YES | NO:
             return self._ask_menu(NOTHING_TO_CONFIRM, topic)
         if re.search(r"\b(go|get|take me) back\b(?! (my|the) money)", " ".join(said)) and topic.paused:
             return self._resume(topic)
+
+        if topic.journey in ACCOUNT_ACTIONS and "action" in topic.details and set(said) & STATUS_WORDS:
+            return self._action_status(topic)
 
         details = find_details(text)
         route = self._router.route(text, topic)
@@ -190,6 +241,8 @@ class _Exchange:
     def _account(self, route: Route, text: str, topic: Topic) -> Reply:
         if route.journey in ACCOUNT_READS:
             return self._read_account(route, text, topic)
+        if route.journey in ACCOUNT_ACTIONS:
+            return self._change_account(route, text, topic)
         message, options = NOT_BUILT[route.journey]
         return self._finish(
             Reply(text=message), route.journey, topic, text,
@@ -229,12 +282,128 @@ class _Exchange:
             details["bill"] = str(position)
         return message, AFTER_READ[journey]
 
+    # Changing an account
+
+    def _change_account(self, route: Route, text: str, topic: Topic) -> Reply:
+        journey = route.journey
+
+        def finish(message, answer, options=(), **details) -> Reply:
+            return self._finish(
+                Reply(text=message, answer=answer), journey, topic, text, options=list(options),
+                details={**route.details, **details}, confidence=route.confidence,
+            )
+
+        refused = refusal(journey, self._customer)
+        if refused == "needs_sign_in":
+            return finish(NEEDS_SIGN_IN[journey], refused)
+        # A new request replaces the last one, even if this one goes nowhere.
+        self._actions.close_offers(self._conversation_id)
+        if refused == "wrong_account_type":
+            message, options = WRONG_ACCOUNT_TYPE[journey]
+            return finish(message, refused, options)
+        try:
+            if earlier := self._actions.unsettled(self._customer, journey):
+                return self._show(earlier, topic)
+            if journey == "buy_bundle":
+                offer = self._actions.offer_bundle(
+                    self._customer, self._conversation_id, route.details.get("size")
+                )
+            else:
+                name = self._named_subscription(text, route.details.get("choice"))
+                offer = self._actions.offer_cancellation(
+                    self._customer, self._conversation_id, name
+                )
+            return self._show(offer, topic, text, route.confidence)
+        except NoSuchChoice as error:
+            if not error.choices:
+                return finish(NOTHING_TO_CANCEL, "not_eligible")
+            buying = journey == "buy_bundle"
+            options = [
+                Option(journey=journey, label=(
+                    f"Buy {item.upper()} for ${price:.2f}" if buying else f"Cancel {item}"
+                ))
+                for item, price in error.choices
+            ]
+            return finish(WHICH_BUNDLE if buying else WHICH_SUBSCRIPTION, "needs_choice", options)
+        except NotEligible as error:
+            return finish(REASONS.get(str(error), REASONS["not_eligible"]), "not_eligible", [PLANS])
+        except SignInExpired:
+            return finish(NEEDS_SIGN_IN[journey], "needs_sign_in")
+        except TelecomUnavailable:
+            return finish(UNAVAILABLE, "service_unavailable", [CHOICES[journey]])
+
+    def _named_subscription(self, text: str, choice: str | None) -> str:
+        """The one subscription the message means, or "" if that is not clear."""
+        names = [name for name, _ in self._actions.subscriptions(self._customer)]
+        if choice and int(choice) <= len(names):
+            return names[int(choice) - 1]
+        by_word = {name: set(subject(name)) for name in names}
+        known = set().union(*by_word.values()) if names else set()
+        about = [w for w in subject(text) if w not in CANCEL_WORDS]
+        meant = {closest(word, known) for word in about} - {None}
+        matches = [name for name in names if by_word[name] & meant]
+        if len(matches) == 1:
+            return matches[0]
+        return names[0] if len(names) == 1 and not about else ""
+
+    def tap(self, token: str, choice: str, topic: Topic) -> Reply:
+        try:
+            if self._customer is None:
+                raise InvalidToken
+            act = self._actions.confirm if choice == "confirm" else self._actions.decline
+            return self._show(act(token, self._customer, self._conversation_id), topic)
+        except InvalidToken:
+            return Reply(text=INVALID_BUTTON, answer="invalid_confirmation")
+
+    def _answer_offer(self, offer: Action, agreed: bool, topic: Topic) -> Reply:
+        act = self._actions.confirm_action if agreed else self._actions.decline_action
+        return self._show(act(offer, self._customer), topic)
+
+    def _action_status(self, topic: Topic) -> Reply:
+        if self._customer is None:
+            return Reply(
+                text=NEEDS_SIGN_IN[topic.journey], route=topic.journey, answer="needs_sign_in"
+            )
+        try:
+            return self._show(
+                self._actions.status(topic.details["action"], self._customer), topic
+            )
+        except ActionNotFound:
+            return self._ask_menu(MENU, topic)
+
+    def _show(
+        self, result: Action | Offer, topic: Topic, text: str | None = None, confidence: float = 1.0
+    ) -> Reply:
+        """Word a reply from the stored record, and only from that."""
+        offer = result if isinstance(result, Offer) else None
+        action = offer.action if offer else result
+        waiting = action.status in ("confirmed", "submitted", "unknown")
+        reply = Reply(
+            text=describe(action),
+            answer="needs_confirmation" if action.status == "offered" else action.status,
+            confirmation=offer and Confirmation(
+                token=offer.token, action_id=action.id, expires_at=action.expires_at
+            ),
+        )
+        details = {"action": action.id}
+        if action.kind == "buy_bundle":
+            details["size"] = action.item
+        return self._finish(
+            reply, action.kind, topic, text or topic.query, confidence=confidence, details=details,
+            options=[CHECK_STATUS[action.kind]] if waiting else [],
+        )
+
     def _open(self, option: Option, topic: Topic) -> Reply:
+        if option.journey in ACCOUNT_ACTIONS and option.query == "status":
+            return self._action_status(topic)
         if option.query:
             return self._look_up(option.query, topic, find_details(option.query))
         if option.journey == "troubleshooting":
             return self._ask_problem(topic)
-        return self._account(Route(journey=option.journey, confidence=1.0), option.label, topic)
+        route = Route(
+            journey=option.journey, details=find_details(option.label), confidence=1.0
+        )
+        return self._account(route, option.label, topic)
 
     def _resume(self, topic: Topic) -> Reply:
         paused = topic.paused
@@ -285,7 +454,7 @@ class _Exchange:
         return Reply(
             text=reply.text, route=journey, confidence=confidence, details=details,
             buttons=[o.label for o in options], answer=reply.answer, sources=reply.sources,
-            topic=after,
+            confirmation=reply.confirmation, topic=after,
         )
 
 

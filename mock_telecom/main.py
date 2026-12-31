@@ -6,7 +6,9 @@ Run it only on this computer.
 
 import json
 import secrets
+import threading
 import time
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -26,8 +28,20 @@ class Login(BaseModel):
 
 
 class Fault(BaseModel):
-    read: Literal["balance", "invoices", "subscriptions"]
-    mode: Literal["none", "error", "timeout"]
+    read: Literal["balance", "invoices", "subscriptions", "offers", "orders", "order_status"]
+    # "lost" is for orders: the order goes through, but its reply never arrives.
+    mode: Literal["none", "error", "timeout", "lost"]
+
+
+class NewOrder(BaseModel):
+    kind: Literal["buy_bundle", "cancel_subscription"]
+    item: str
+    price: Decimal
+
+
+class Price(BaseModel):
+    bundle: str
+    price: Decimal
 
 
 def create_app() -> FastAPI:
@@ -36,6 +50,10 @@ def create_app() -> FastAPI:
     tokens: dict[str, tuple[str, float]] = {}
     wrong_pins: dict[str, list[float]] = {}
     faults: dict[str, str] = {}
+    prices = {b: Decimal(p) for b, p in
+              {"1gb": "3.00", "2gb": "5.00", "5gb": "9.00", "10gb": "15.00"}.items()}
+    orders: dict[tuple[str, str], dict] = {}
+    ordering = threading.Lock()
     app = FastAPI(title="Mock telecom API")
 
     @app.post("/login")
@@ -66,12 +84,45 @@ def create_app() -> FastAPI:
 
     Own = Annotated[dict, Depends(own_account)]
 
-    def read(account: dict, name: str) -> dict:
+    def simulate(name: str) -> None:
         mode = faults.get(name)
         if mode == "timeout":
             time.sleep(SLOW_SECONDS)
         if mode == "error":
             raise HTTPException(500, "Simulated failure")
+
+    def problem(account: dict, bundle: str) -> str | None:
+        if account["status"] == "suspended":
+            return "suspended"
+        if not account["bundle_eligible"] or "balance" not in account:
+            return "not_eligible"
+        if Decimal(account["balance"]["credit"]) < prices[bundle]:
+            return "insufficient_credit"
+        return None
+
+    def carry_out(account: dict, order: NewOrder) -> None:
+        """Change the account, or refuse with a reason."""
+        if order.kind == "cancel_subscription":
+            held = [s for s in account["subscriptions"] if s["name"] == order.item]
+            if not held:
+                raise HTTPException(409, "not_subscribed")
+            if Decimal(held[0]["price"]) != order.price:
+                raise HTTPException(409, "price_changed")
+            account["subscriptions"].remove(held[0])
+            return
+        if order.item not in prices:
+            raise HTTPException(409, "not_eligible")
+        if reason := problem(account, order.item):
+            raise HTTPException(409, reason)
+        if prices[order.item] != order.price:
+            raise HTTPException(409, "price_changed")
+        balance = account["balance"]
+        balance["credit"] = f"{Decimal(balance['credit']) - order.price:.2f}"
+        size = Decimal(order.item.removesuffix("gb"))
+        balance["data_left_gb"] = str(Decimal(balance["data_left_gb"]) + size)
+
+    def read(account: dict, name: str) -> dict:
+        simulate(name)
         if name not in account:
             raise HTTPException(404, f"This account has no {name}")
         return {k: account[k] for k in ("account_id", "status", name)}
@@ -87,6 +138,52 @@ def create_app() -> FastAPI:
     @app.get("/accounts/{account_id}/subscriptions")
     def subscriptions(account: Own) -> dict:
         return read(account, "subscriptions")
+
+    @app.get("/accounts/{account_id}/offers")
+    def offers(account: Own) -> dict:
+        simulate("offers")
+        return {
+            "account_id": account["account_id"], "status": account["status"],
+            "offers": [
+                {"bundle": b, "price": str(p), "eligible": not problem(account, b),
+                 "reason": problem(account, b)}
+                for b, p in prices.items()
+            ],
+        }
+
+    @app.post("/accounts/{account_id}/orders")
+    def place_order(
+        account: Own, order: NewOrder, idempotency_key: Annotated[str, Header()]
+    ) -> dict:
+        simulate("orders")
+        with ordering:
+            key = (account["account_id"], idempotency_key)
+            if key not in orders:
+                carry_out(account, order)
+                orders[key] = {
+                    "account_id": account["account_id"],
+                    "reference": f"ORD-{secrets.token_hex(4).upper()}",
+                    "kind": order.kind, "item": order.item, "price": str(order.price),
+                }
+        if faults.get("orders") == "lost":
+            raise HTTPException(504, "Simulated lost reply")
+        return orders[key]
+
+    @app.get("/accounts/{account_id}/orders")
+    def list_orders(account: Own) -> dict:
+        return {"orders": [o for (owner, _), o in orders.items() if owner == account["account_id"]]}
+
+    @app.get("/accounts/{account_id}/orders/{key}")
+    def find_order(account: Own, key: str) -> dict:
+        simulate("order_status")
+        if (account["account_id"], key) not in orders:
+            raise HTTPException(404, "No such order")
+        return orders[account["account_id"], key]
+
+    @app.post("/prices")
+    def set_price(new: Price) -> dict:
+        prices[new.bundle] = new.price
+        return prices
 
     @app.post("/faults")
     def set_fault(fault: Fault) -> dict:

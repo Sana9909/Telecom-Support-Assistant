@@ -1,12 +1,15 @@
 import logging
+import threading
 import time
 import uuid
+import weakref
 from collections.abc import Callable
 from datetime import datetime, timezone
+from typing import Literal, Protocol
 
 from pydantic import BaseModel
 
-from app.storage.base import Customer, Source, Store, Topic, Turn
+from app.storage.base import Confirmation, Customer, Source, Store, Topic, Turn
 
 log = logging.getLogger("app.engine")
 
@@ -21,10 +24,19 @@ class Reply(BaseModel):
     buttons: list[str] = []
     answer: str | None = None
     sources: list[Source] = []
+    confirmation: Confirmation | None = None
     topic: Topic | None = None  # what to remember next; None keeps it unchanged
 
 
-Responder = Callable[[str, Topic, Customer | None], Reply]
+
+class Responder(Protocol):
+    def __call__(
+        self, text: str, topic: Topic, customer: Customer | None, conversation_id: str
+    ) -> Reply: ...
+
+
+Choice = Literal["confirm", "decline"]
+CHOICE_TEXT = {"confirm": "Confirm", "decline": "Not now"}
 
 
 class ConversationNotFound(Exception):
@@ -43,6 +55,8 @@ class ConversationEngine:
     def __init__(self, store: Store, responder: Responder):
         self._store = store
         self._responder = responder
+        self._locks: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+        self._locks_guard = threading.Lock()
 
     def history(self, conversation_id: str, customer: Customer | None) -> list[Turn]:
         self._check_access(conversation_id, customer)
@@ -61,27 +75,53 @@ class ConversationEngine:
     def handle(
         self, conversation_id: str, message_id: str, text: str, customer: Customer | None = None
     ) -> Turn:
+        return self._take(
+            conversation_id, message_id, text, customer,
+            lambda topic: self._responder(text, topic, customer, conversation_id),
+        )
+
+    def select(
+        self, conversation_id: str, message_id: str, token: str, choice: Choice,
+        customer: Customer | None,
+    ) -> Turn:
+        """A tap on a confirm or decline button."""
+        return self._take(
+            conversation_id, message_id, CHOICE_TEXT[choice], customer,
+            lambda topic: self._responder.tap(token, choice, topic, customer, conversation_id),
+        )
+
+    def _lock(self, conversation_id: str) -> threading.Lock:
+        """One message at a time per conversation, so a repeated delivery waits
+        for the first. Other servers are held off by conditional writes."""
+        with self._locks_guard:
+            return self._locks.setdefault(conversation_id, threading.Lock())
+
+    def _take(self, conversation_id, message_id, text, customer, respond) -> Turn:
         self._check_access(conversation_id, customer)
         # Linked before any account data can be saved in it.
         if customer and self._store.claim(conversation_id, customer.account_id) != customer.account_id:
             raise ConversationNotFound
-        turn = self._store.get_turn(conversation_id, message_id)
-        if turn is None:
-            topic = self._store.get_topic(conversation_id)
-            turn = self._store.save_turn(conversation_id, *self._answer(message_id, text, topic, customer))
-            self._log(conversation_id, turn)
+        with self._lock(conversation_id):
+            turn = self._store.get_turn(conversation_id, message_id)
+            if turn is None:
+                topic = self._store.get_topic(conversation_id)
+                new, topic = self._answer(message_id, text, lambda: respond(topic))
+                turn = self._store.save_turn(conversation_id, new, topic)
+                if turn.trace_id == new.trace_id:
+                    turn.confirmation = new.confirmation  # shown now, never stored
+                self._log(conversation_id, turn)
         if turn.text != text:
             raise MessageIdReused
         return turn
 
     def _answer(
-        self, message_id: str, text: str, topic: Topic, customer: Customer | None
+        self, message_id: str, text: str, respond: Callable[[], Reply]
     ) -> tuple[Turn, Topic | None]:
         trace_id = uuid.uuid4().hex
         created_at = datetime.now(timezone.utc).isoformat()
         started = time.perf_counter()
         try:
-            reply, outcome = self._responder(text, topic, customer), "replied"
+            reply, outcome = respond(), "replied"
         except Exception as error:
             # Only the type is logged: the error text may quote the customer.
             log.error("responder_failed trace_id=%s error=%s", trace_id, type(error).__name__)
@@ -97,6 +137,7 @@ class ConversationEngine:
             buttons=reply.buttons,
             answer=reply.answer,
             sources=reply.sources,
+            confirmation=reply.confirmation,
             outcome=outcome,
             latency_ms=round((time.perf_counter() - started) * 1000),
             created_at=created_at,

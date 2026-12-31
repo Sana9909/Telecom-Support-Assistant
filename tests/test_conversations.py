@@ -15,7 +15,7 @@ def history(client, conversation_id):
     return client.get(f"/v1/conversations/{conversation_id}").json()["turns"]
 
 
-def broken_responder(text, topic, customer):
+def broken_responder(text, *_):
     raise RuntimeError("model down")
 
 
@@ -103,7 +103,7 @@ def test_log_has_the_trace_id_but_not_the_message(client, conversation_id, caplo
 
 
 def test_failure_log_does_not_leak_the_message(make_client, caplog):
-    def leaky(text, topic, customer):
+    def leaky(text, *_):
         raise ValueError(f"cannot parse {text}")
 
     client = make_client(leaky)

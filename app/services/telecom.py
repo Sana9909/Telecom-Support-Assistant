@@ -64,8 +64,41 @@ class SubscriptionData(AccountData):
     subscriptions: list[Subscription]
 
 
+class BundleOffer(BaseModel):
+    bundle: str
+    price: Decimal
+    eligible: bool
+    reason: str | None = None
+
+
+class OfferData(AccountData):
+    offers: list[BundleOffer]
+
+
+class Order(BaseModel):
+    account_id: str
+    reference: str
+
+
+class Rejection(BaseModel):
+    detail: str
+
+
 class TelecomUnavailable(Exception):
     pass
+
+
+class NotSent(TelecomUnavailable):
+    """The request never reached the API, so it cannot have had any effect."""
+
+
+class OutcomeUnknown(Exception):
+    """An order was sent, but there is no clear answer. Never resend it."""
+
+
+class OrderRejected(Exception):
+    def __init__(self, reason: str):
+        self.reason = reason
 
 
 class SignInExpired(Exception):
@@ -107,12 +140,57 @@ class TelecomClient:
     def subscriptions(self, customer: Customer) -> SubscriptionData:
         return self._read(customer, "subscriptions", SubscriptionData)
 
+    def offers(self, customer: Customer) -> OfferData:
+        return self._read(customer, "offers", OfferData)
+
+    def place_order(
+        self, customer: Customer, key: str, kind: str, item: str, price: Decimal
+    ) -> Order:
+        """Send an order once. The API runs each key at most once."""
+        try:
+            response = self._call(
+                "POST", f"/accounts/{customer.account_id}/orders",
+                headers={**self._auth(customer), "Idempotency-Key": key},
+                json={"kind": kind, "item": item, "price": str(price)},
+            )
+            if response.status_code == 401:
+                raise SignInExpired
+            if response.status_code == 409:
+                raise OrderRejected(self._parse(response, Rejection, status=409).detail)
+            return self._own(customer, self._parse(response, Order), "orders")
+        except NotSent:
+            raise
+        except TelecomUnavailable:
+            raise OutcomeUnknown from None
+
+    def find_order(self, customer: Customer, key: str) -> Order | None:
+        """The order sent with this key, or None if the API has not seen it."""
+        response = self._call(
+            "GET", f"/accounts/{customer.account_id}/orders/{key}", headers=self._auth(customer)
+        )
+        if response.status_code == 401:
+            raise SignInExpired
+        if response.status_code == 404:
+            return None
+        return self._own(customer, self._parse(response, Order), "orders")
+
+    @staticmethod
+    def _auth(customer: Customer) -> dict[str, str]:
+        return {"Authorization": f"Bearer {customer.token}"}
+
+    @staticmethod
+    def _own(customer: Customer, data, name: str):
+        # The API checks ownership too. Never use data it returns by mistake.
+        if data.account_id != customer.account_id:
+            log.error("telecom_wrong_account call=%s", name)
+            raise TelecomUnavailable
+        return data
+
     def _read(self, customer: Customer, name: str, model):
         url = f"/accounts/{customer.account_id}/{name}"
-        headers = {"Authorization": f"Bearer {customer.token}"}
         for attempt in range(1, READ_ATTEMPTS + 1):
             try:
-                response = self._call("GET", url, headers=headers)
+                response = self._call("GET", url, headers=self._auth(customer))
                 if response.status_code == 401:
                     raise SignInExpired
                 data = self._parse(response, model)
@@ -120,18 +198,17 @@ class TelecomClient:
             except TelecomUnavailable:
                 if attempt == READ_ATTEMPTS:
                     raise
-        # The API checks ownership too. Never show data it returns by mistake.
-        if data.account_id != customer.account_id:
-            log.error("telecom_wrong_account read=%s", name)
-            raise TelecomUnavailable
-        return data
+        return self._own(customer, data, name)
 
     def _call(self, method: str, url: str, **options) -> httpx2.Response:
         if not self._slots.acquire(timeout=TIMEOUT_SECONDS):
             log.error("telecom_busy")
-            raise TelecomUnavailable
+            raise NotSent
         try:
             return self._http.request(method, url, **options)
+        except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout) as error:
+            log.error("telecom_not_reached error=%s", type(error).__name__)
+            raise NotSent from None
         except httpx2.HTTPError as error:
             log.error("telecom_failed error=%s", type(error).__name__)
             raise TelecomUnavailable from None
@@ -139,8 +216,8 @@ class TelecomClient:
             self._slots.release()
 
     @staticmethod
-    def _parse(response: httpx2.Response, model):
-        if response.status_code != 200:
+    def _parse(response: httpx2.Response, model, status: int = 200):
+        if response.status_code != status:
             log.error("telecom_failed status=%d", response.status_code)
             raise TelecomUnavailable
         try:
